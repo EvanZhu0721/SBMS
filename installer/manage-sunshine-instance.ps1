@@ -16,7 +16,9 @@ param(
     [ValidateSet('auto', 'ddx', 'wgc')]
     [string]$Capture = 'auto',
 
-    [string]$CancelEventName = ''
+    [string]$CancelEventName = '',
+
+    [switch]$RetryStartup
 )
 
 $ErrorActionPreference = 'Stop'
@@ -28,6 +30,7 @@ $script:Utf8NoBom = [Text.UTF8Encoding]::new($false)
 $script:ManagerName = 'SBMS'
 $script:ManifestSchema = 1
 $script:CancelEvent = $null
+$script:StartupTimeoutSeconds = if ($RetryStartup) { 45 } else { 20 }
 
 function Assert-NotCancelled {
     if ($null -ne $script:CancelEvent -and $script:CancelEvent.WaitOne(0)) {
@@ -770,7 +773,7 @@ function Wait-SunshineReady {
         [string]$LogPath
     )
 
-    $deadline = [DateTimeOffset]::UtcNow.AddSeconds(20)
+    $deadline = [DateTimeOffset]::UtcNow.AddSeconds($script:StartupTimeoutSeconds)
     do {
         Assert-NotCancelled
         $Process.Refresh()
@@ -793,7 +796,7 @@ function Wait-SunshineReady {
         }
     } while ([DateTimeOffset]::UtcNow -lt $deadline)
 
-    throw "Sunshine did not open TCP port $BasePort or $($BasePort + 1) within 20 seconds; see $LogPath"
+    throw "Sunshine did not open TCP port $BasePort or $($BasePort + 1) within $script:StartupTimeoutSeconds seconds; see $LogPath"
 }
 
 function Normalize-DisplayId {

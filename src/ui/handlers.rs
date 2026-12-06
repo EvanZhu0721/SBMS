@@ -176,6 +176,32 @@ pub(super) fn register_lifecycle_handlers(
     });
 
     let flyout_weak = flyout.as_weak();
+    let retry_state = state.clone();
+    let retry_sender = sender.clone();
+    flyout.on_retry_sunshine(move || {
+        let Some(ui) = flyout_weak.upgrade() else {
+            return;
+        };
+        if !ui.get_running() || ui.get_busy() {
+            return;
+        }
+        let groups = retry_state.groups.lock().expect("group drafts poisoned");
+        let active = *retry_state
+            .active_group
+            .lock()
+            .expect("active group poisoned");
+        if let Some(group) = groups.get(active)
+            && group.stream_only
+            && let SunshineState::Failed {
+                retry_token: Some(token),
+                ..
+            } = group.telemetry.sunshine_state
+        {
+            retry_sender.retry_sunshine(group.id, token);
+        }
+    });
+
+    let flyout_weak = flyout.as_weak();
     let sunshine_state = state.clone();
     let sunshine_error_revision = error_revision.clone();
     flyout.on_open_sunshine_panel(move || {
@@ -187,14 +213,10 @@ pub(super) fn register_lifecycle_handlers(
             .active_group
             .lock()
             .expect("active group poisoned");
-        let Some(port) = groups
+        let Some(SunshineState::Ready(port)) = groups
             .get(active)
-            .filter(|group| {
-                group.stream_only
-                    && group.telemetry.ready
-                    && group.telemetry.sunshine_state == SunshineState::Ready
-            })
-            .and_then(|group| group.telemetry.sunshine_port)
+            .filter(|group| group.stream_only)
+            .map(|group| &group.telemetry.sunshine_state)
         else {
             surface_transient_error(
                 &ui,
@@ -203,6 +225,7 @@ pub(super) fn register_lifecycle_handlers(
             );
             return;
         };
+        let port = *port;
         drop(groups);
         if let Err(error) = open_sunshine_panel(port) {
             diagnostics::log(

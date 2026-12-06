@@ -321,10 +321,13 @@ export component MainPage inherits FocusScope {
     in property <bool> geometry-configured: false;
     in property <string> geometry-summary: "3840 × 2160";
     in property <string> geometry-summary-detail: "Driver · 240 Hz";
-    in property <bool> sunshine-panel-enabled: false;
+    in property <bool> sunshine-retry-enabled: false;
     in property <int> sunshine-state: 0;
     in property <int> sunshine-port: 0;
     in property <string> sunshine-lan-ip: "--";
+    in property <string> sunshine-error;
+    in property <bool> streaming-failed: false;
+    property <bool> status-error: root.streaming-failed || root.error-text != "";
 
     in-out property <bool> profile-menu-open: false;
     in property <[string]> profile-names;
@@ -353,6 +356,7 @@ export component MainPage inherits FocusScope {
     callback add-group();
     callback open-stream-config();
     callback open-sunshine-panel();
+    callback retry-sunshine();
     callback open-display-settings();
     callback open-screen-size();
     callback open-profile-directory();
@@ -548,7 +552,7 @@ export component MainPage inherits FocusScope {
                             }
                         }
     
-                        SevenSegmentDisplay {
+                        if !root.streaming-failed : SevenSegmentDisplay {
                             fps: root.mapping-fps;
                             valid: root.mapping-fps-valid;
                             running: root.running;
@@ -559,13 +563,16 @@ export component MainPage inherits FocusScope {
     
                     Rectangle {
                         height: root.error-text != "" || root.restart-available ? 80px : 64px;
-                        background: root.error-text != ""
+                        clip: true;
+                        background: root.status-error
                             ? MdTokens.error-container
                             : (root.running ? MdTokens.primary-container : MdTokens.surface-container);
                         border-radius: MdTokens.shape-medium;
     
                         HorizontalLayout {
                             padding: MdTokens.space-2;
+                            padding-top: root.streaming-failed ? 6px : MdTokens.space-2;
+                            padding-bottom: root.streaming-failed ? 6px : MdTokens.space-2;
                             spacing: 12px;
     
                             Rectangle {
@@ -576,7 +583,7 @@ export component MainPage inherits FocusScope {
                                     width: 12px;
                                     height: 12px;
                                     border-radius: MdTokens.shape-full;
-                                    background: root.error-text != ""
+                                    background: root.status-error
                                         ? MdTokens.on-error-container
                                         : (root.running ? MdTokens.primary : MdTokens.outline-variant);
                                 }
@@ -587,26 +594,28 @@ export component MainPage inherits FocusScope {
                                 alignment: center;
                                 spacing: 3px;
                                 Text {
-                                    text: root.error-text != ""
+                                    text: root.streaming-failed ? "Sunshine failed" : root.error-text != ""
                                         ? "Action failed"
                                         : (root.state == "Reconnecting" ? "正在重连" : root.state);
-                                    color: root.error-text != ""
+                                    color: root.status-error
                                         ? MdTokens.on-error-container
                                         : (root.running ? MdTokens.on-primary-container : MdTokens.on-surface);
                                     font-size: MdTokens.type-title-medium;
                                     font-weight: MdTokens.weight-medium;
                                 }
                                 Text {
-                                    text: root.state-detail;
-                                    color: root.error-text != ""
+                                    text: root.streaming-failed ? root.sunshine-error : root.state-detail;
+                                    height: root.streaming-failed ? 30px : self.preferred-height;
+                                    color: root.status-error
                                         ? MdTokens.on-error-container
                                         : (root.running ? MdTokens.on-primary-container : MdTokens.on-surface-variant);
                                     font-size: MdTokens.type-body-small;
+                                    wrap: root.streaming-failed ? word-wrap : no-wrap;
                                     overflow: elide;
                                 }
                             }
 
-                            if root.error-text == "" : VerticalLayout {
+                            if !root.status-error : VerticalLayout {
                                 width: root.stream-only ? 176px : 132px;
                                 alignment: center;
                                 spacing: 3px;
@@ -660,7 +669,7 @@ export component MainPage inherits FocusScope {
                                 }
                             }
     
-                            if root.error-text != "" : MaterialIconButton {
+                            if root.status-error : MaterialIconButton {
                                 icon-kind: 4;
                                 field-label: "Show error diagnostics";
                                 clicked => { root.open-diagnostics(); }
@@ -894,14 +903,15 @@ export component MainPage inherits FocusScope {
     
                     Rectangle { vertical-stretch: 1; }
     
-                    if root.stream-only && root.running : Button {
+                    if root.stream-only && root.running && (root.sunshine-state != 3 || root.sunshine-retry-enabled) : Button {
                         height: MdTokens.target;
-                        text: root.sunshine-panel-enabled
-                            ? "Open Sunshine"
-                            : "Waiting for Sunshine";
-                        enabled: root.sunshine-panel-enabled && !root.busy;
-                        accessible-label: "Open this Sunshine instance's web configuration panel";
-                        clicked => { root.open-sunshine-panel(); }
+                        text: root.sunshine-state == 2 ? "Open Sunshine"
+                            : (root.sunshine-retry-enabled ? "Retry Sunshine" : "Starting Sunshine…");
+                        enabled: !root.busy && (root.sunshine-state == 2 || root.sunshine-retry-enabled);
+                        clicked => {
+                            if root.sunshine-retry-enabled { root.retry-sunshine(); }
+                            else { root.open-sunshine-panel(); }
+                        }
                     }
 
                     if root.stream-only && root.running : FullWidthPrimaryButton {

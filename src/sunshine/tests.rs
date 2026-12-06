@@ -110,7 +110,10 @@ fn start(
         group,
         mode.into(),
         FIRST_BASE_PORT,
-        CaptureBackend::Auto,
+        StartupOptions {
+            capture: CaptureBackend::Auto,
+            retry: false,
+        },
         Arc::clone(cancel),
     );
 }
@@ -225,7 +228,10 @@ fn cooperative_cancellation_preserves_cleanup_failures() {
             1,
             mode,
             FIRST_BASE_PORT,
-            CaptureBackend::Auto,
+            StartupOptions {
+                capture: CaptureBackend::Auto,
+                retry: false,
+            },
             &cancellation,
             || {
                 if manager.path("1.waiting").exists() {
@@ -242,35 +248,40 @@ fn cooperative_cancellation_preserves_cleanup_failures() {
 }
 
 #[test]
-fn deploy_command_passes_capture_as_a_separate_manager_argument() {
-    for (capture, expected_capture) in
-        [(CaptureBackend::Auto, "auto"), (CaptureBackend::Wgc, "wgc")]
-    {
+fn deploy_command_passes_capture_and_flags_only_manual_retries() {
+    for (capture, expected_capture, retry) in [
+        (CaptureBackend::Auto, "auto", false),
+        (CaptureBackend::Auto, "auto", true),
+        (CaptureBackend::Wgc, "wgc", false),
+        (CaptureBackend::Wgc, "wgc", true),
+    ] {
         let command = deploy_command(
             &PathBuf::from(r"C:\Program Files\SBMS\installer\manage-sunshine-instance.ps1"),
             2,
             "{01234567-89ab-cdef-0123-456789abcdef}",
             54_375,
-            capture,
+            StartupOptions { capture, retry },
         );
         let arguments: Vec<_> = command
             .get_args()
+            .skip_while(|arg| *arg != "-Action")
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect();
-        assert_eq!(
-            &arguments[arguments.len() - 10..],
-            [
-                "-Action",
-                "Start",
-                "-GroupId",
-                "2",
-                "-DisplayId",
-                "{01234567-89ab-cdef-0123-456789abcdef}",
-                "-Port",
-                "54375",
-                "-Capture",
-                expected_capture
-            ]
-        );
+        let mut expected = vec![
+            "-Action",
+            "Start",
+            "-GroupId",
+            "2",
+            "-DisplayId",
+            "{01234567-89ab-cdef-0123-456789abcdef}",
+            "-Port",
+            "54375",
+            "-Capture",
+            expected_capture,
+        ];
+        if retry {
+            expected.push("-RetryStartup");
+        }
+        assert_eq!(arguments, expected);
     }
 }

@@ -37,12 +37,17 @@ impl CaptureBackend {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct StartupOptions {
+    pub capture: CaptureBackend,
+    pub retry: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct DeploymentEvent {
     pub generation: u64,
     pub group_id: u32,
     pub display_id: String,
-    pub requested_port: u16,
     pub port: Option<u16>,
     pub error: Option<String>,
 }
@@ -53,7 +58,7 @@ enum SupervisorCommand {
         group_id: u32,
         display_id: String,
         requested_port: u16,
-        capture: CaptureBackend,
+        options: StartupOptions,
         cancellation: Cancellation,
     },
     StopAll,
@@ -97,7 +102,7 @@ impl SupervisorSender {
         group_id: u32,
         display_id: String,
         requested_port: u16,
-        capture: CaptureBackend,
+        options: StartupOptions,
         run_cancel: Arc<AtomicBool>,
     ) {
         let cancellation = Cancellation {
@@ -110,7 +115,7 @@ impl SupervisorSender {
             group_id,
             display_id,
             requested_port,
-            capture,
+            options,
             cancellation,
         });
     }
@@ -126,7 +131,7 @@ impl Supervisor {
         Self::spawn_with_script(manager_script_path(), emit)
     }
 
-    fn spawn_with_script(
+    pub(crate) fn spawn_with_script(
         script: Result<PathBuf, String>,
         emit: impl Fn(DeploymentEvent) + Send + 'static,
     ) -> Self {
@@ -150,7 +155,7 @@ impl Supervisor {
                         group_id,
                         display_id,
                         requested_port,
-                        capture,
+                        options,
                         cancellation,
                     } => {
                         if cancellation.is_cancelled() {
@@ -164,7 +169,7 @@ impl Supervisor {
                                 group_id,
                                 &display_id,
                                 requested_port,
-                                capture,
+                                options,
                                 &cancellation,
                                 || poll_instances(&mut instances, &emit),
                             )
@@ -198,14 +203,13 @@ impl Supervisor {
                                         result.port,
                                         result.process.pid,
                                         result.process.start_time,
-                                        capture.as_str()
+                                        options.capture.as_str()
                                     ),
                                 );
                                 let event = DeploymentEvent {
                                     generation,
                                     group_id,
                                     display_id,
-                                    requested_port,
                                     port: Some(result.port),
                                     error: None,
                                 };
@@ -226,14 +230,13 @@ impl Supervisor {
                                     format!(
                                         "starting group {} with capture={} failed: {error}",
                                         group_id,
-                                        capture.as_str()
+                                        options.capture.as_str()
                                     ),
                                 );
                                 DeploymentEvent {
                                     generation,
                                     group_id,
                                     display_id,
-                                    requested_port,
                                     port: None,
                                     error: Some(error),
                                 }
@@ -452,12 +455,12 @@ fn invoke_deploy(
     group_id: u32,
     display_id: &str,
     requested_port: u16,
-    capture: CaptureBackend,
+    options: StartupOptions,
     cancellation: &Cancellation,
     on_wait: impl FnMut(),
 ) -> Result<Option<DeployResult>, String> {
     let cancel_event = CancelEvent::create()?;
-    let mut command = deploy_command(script, group_id, display_id, requested_port, capture);
+    let mut command = deploy_command(script, group_id, display_id, requested_port, options);
     command.arg("-CancelEventName").arg(&cancel_event.name);
     let Some(output) = wait_for_deploy(command, cancellation, &cancel_event, on_wait)? else {
         return Ok(None);
@@ -540,7 +543,7 @@ fn deploy_command(
     group_id: u32,
     display_id: &str,
     requested_port: u16,
-    capture: CaptureBackend,
+    options: StartupOptions,
 ) -> Command {
     let mut command = powershell_command(script);
     command
@@ -553,7 +556,10 @@ fn deploy_command(
         .arg("-Port")
         .arg(requested_port.to_string())
         .arg("-Capture")
-        .arg(capture.as_str());
+        .arg(options.capture.as_str());
+    if options.retry {
+        command.arg("-RetryStartup");
+    }
     command
 }
 

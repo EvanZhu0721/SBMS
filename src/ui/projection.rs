@@ -48,13 +48,23 @@ pub(super) fn project_group_telemetry(
     };
     let telemetry = &group.telemetry;
     ui.set_actual_gpu(telemetry.gpu_name.as_deref().unwrap_or("").into());
-    let error = telemetry.runtime_error
-        || (group.stream_only && telemetry.sunshine_state == SunshineState::Failed);
+    let (state, port, reason, retry) = match &telemetry.sunshine_state {
+        SunshineState::Unavailable => (0, 0, "", false),
+        SunshineState::Starting => (1, 0, "", false),
+        SunshineState::Ready(port) => (2, *port, "", false),
+        SunshineState::Failed {
+            reason,
+            retry_token,
+        } => (3, 0, reason.as_str(), retry_token.is_some()),
+    };
+    let sunshine_failed = group.stream_only && state == 3;
+    let error = telemetry.runtime_error || sunshine_failed;
     let monitor = TrayMonitor {
         fps: telemetry.fps.unwrap_or_default().min(999) as i32,
         valid: telemetry.fps.is_some(),
         running: ui.get_running(),
         error,
+        sunshine_failed,
         not_a_number: ui.get_stream_only() && !error,
     };
     ui.set_mapping_fps(monitor.fps);
@@ -62,14 +72,16 @@ pub(super) fn project_group_telemetry(
     ui.set_mapping_fps_error(monitor.error);
     ui.set_mapping_fps_nan(monitor.not_a_number);
     tray.set_monitor(monitor);
-    ui.set_sunshine_state(telemetry.sunshine_state.as_i32());
-    ui.set_sunshine_port(telemetry.sunshine_port.unwrap_or_default().into());
-    ui.set_sunshine_panel_enabled(
-        telemetry.ready
-            && telemetry.sunshine_state == SunshineState::Ready
-            && telemetry.sunshine_port.is_some()
-            && group.stream_only,
+    ui.set_sunshine_state(state);
+    ui.set_sunshine_port(port.into());
+    ui.set_sunshine_error(reason.into());
+    ui.set_sunshine_error_summary(
+        reason
+            .split_once("; see ")
+            .map_or(reason, |(cause, _)| cause)
+            .into(),
     );
+    ui.set_sunshine_retry_enabled(retry);
 }
 
 pub(super) fn set_target_options(

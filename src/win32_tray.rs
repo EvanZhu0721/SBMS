@@ -72,6 +72,7 @@ pub struct TrayMonitor {
     pub valid: bool,
     pub running: bool,
     pub error: bool,
+    pub sunshine_failed: bool,
     pub not_a_number: bool,
 }
 
@@ -91,7 +92,9 @@ impl TrayMonitor {
     }
 
     fn reading(self) -> String {
-        if self.error {
+        if self.sunshine_failed {
+            "Sunshine failed".into()
+        } else if self.error {
             "Err".into()
         } else if self.not_a_number {
             "nAn".into()
@@ -802,6 +805,28 @@ fn identity_data(hwnd: HWND) -> NOTIFYICONDATAW {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tooltip_identifies_sunshine_failure_with_the_same_meter_glyphs() {
+        let handle = TrayHandle::for_test();
+        handle.set_status("Running");
+        let error = TrayMonitor {
+            error: true,
+            ..Default::default()
+        };
+        let sunshine = TrayMonitor {
+            sunshine_failed: true,
+            ..error
+        };
+        handle.set_monitor(sunshine);
+        assert_eq!(
+            lock_state(&handle.0).tooltip(),
+            "SBMS · Running · Sunshine failed"
+        );
+        handle.set_monitor(error);
+        assert_eq!(lock_state(&handle.0).tooltip(), "SBMS · Running · Err");
+        assert_eq!(sunshine.glyphs(), error.glyphs());
+    }
 
     #[test]
     fn update_ready_survives_status_and_monitor_updates() {

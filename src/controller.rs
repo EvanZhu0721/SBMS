@@ -18,7 +18,7 @@ use crate::mapping::{
     MappingReporter, MappingRoute, MappingSession, native_topology_rotation,
 };
 use crate::renderer::RendererEvent;
-use crate::sunshine::{self, CaptureBackend, DeploymentEvent};
+use crate::sunshine::{self, CaptureBackend, DeploymentEvent, StartupOptions};
 use desktop_state::{DesktopEvent, DesktopMonitor, DesktopState};
 
 const DESKTOP_DUPLICATION_PROCESS_LIMIT: usize = 4;
@@ -60,9 +60,9 @@ pub enum ControllerEvent {
     Sunshine {
         id: u32,
         display_id: String,
-        requested_port: u16,
         port: Option<u16>,
         error: Option<String>,
+        retry_token: Option<u64>,
     },
     State {
         state: &'static str,
@@ -98,6 +98,10 @@ enum Command {
         reason: StartReason,
     },
     Stop,
+    RetrySunshine {
+        id: u32,
+        retry_token: u64,
+    },
     RestartMapping {
         cancel: Arc<AtomicBool>,
     },
@@ -150,12 +154,91 @@ struct ActiveRun {
     reporter: MappingReporter,
     generation: u64,
     session_id: MappingSessionId,
-    sunshine_ports: HashMap<u32, u16>,
+    sunshine_groups: HashMap<u32, SunshineGroup>,
     sunshine_capture: CaptureBackend,
     cancel: Arc<AtomicBool>,
     recovery: HashMap<u32, PendingRecovery>,
     interrupted_failure: Option<MappingError>,
     recovery_jobs: HashMap<u32, Arc<AtomicBool>>,
+}
+
+struct SunshineGroup {
+    requested_port: u16,
+    failed: Option<(u64, String)>,
+}
+
+impl ActiveRun {
+    fn start_sunshine(
+        &self,
+        sender: &sunshine::SupervisorSender,
+        id: u32,
+        display_id: String,
+        requested_port: u16,
+        options: StartupOptions,
+    ) {
+        sender.start(
+            self.generation,
+            id,
+            display_id,
+            requested_port,
+            options,
+            Arc::clone(&self.cancel),
+        );
+    }
+
+    fn sunshine_result(
+        &mut self,
+        event: DeploymentEvent,
+        next_retry_token: &mut u64,
+    ) -> Option<ControllerEvent> {
+        if self.generation != event.generation || self.cancel.load(Ordering::Acquire) {
+            return None;
+        }
+        let group = self.sunshine_groups.get_mut(&event.group_id)?;
+        let retry_token = event.error.as_ref().map(|_| {
+            *next_retry_token = next_retry_token.wrapping_add(1);
+            *next_retry_token
+        });
+        group.failed = retry_token.map(|token| (token, event.display_id.clone()));
+        Some(ControllerEvent::Sunshine {
+            id: event.group_id,
+            display_id: event.display_id,
+            port: event.port,
+            error: event.error,
+            retry_token,
+        })
+    }
+
+    fn retry_sunshine(
+        &mut self,
+        sender: &sunshine::SupervisorSender,
+        id: u32,
+        retry_token: u64,
+    ) -> Option<ControllerEvent> {
+        if self.cancel.load(Ordering::Acquire) {
+            return None;
+        }
+        let group = self.sunshine_groups.get_mut(&id)?;
+        let (_, display_id) = group.failed.take_if(|(token, _)| *token == retry_token)?;
+        let requested_port = group.requested_port;
+        self.start_sunshine(
+            sender,
+            id,
+            display_id.clone(),
+            requested_port,
+            StartupOptions {
+                capture: self.sunshine_capture,
+                retry: true,
+            },
+        );
+        Some(ControllerEvent::Sunshine {
+            id,
+            display_id,
+            port: None,
+            error: None,
+            retry_token: None,
+        })
+    }
 }
 
 /// A pending group belongs to its ActiveRun, so Stop also discards all timers.
@@ -254,6 +337,12 @@ impl ControllerSender {
             .send(Message::Command(Command::RestartMapping { cancel }));
     }
 
+    pub fn retry_sunshine(&self, id: u32, retry_token: u64) {
+        let _ = self
+            .tx
+            .send(Message::Command(Command::RetrySunshine { id, retry_token }));
+    }
+
     fn enqueue_start(&self, plan: MappingPlan, reason: StartReason) {
         let cancel = self.startup_cancellation();
         let _ = self.tx.send(Message::Command(Command::Start {
@@ -320,6 +409,8 @@ impl Controller {
             let mut shutdown_pending = false;
             let mut restart_after_stop = None;
             let mut next_generation = 0_u64;
+            // A delayed click must not retry a later failure, even across mapping runs.
+            let mut next_retry_token = 0_u64;
             let desktop_tx = worker_tx.clone();
             let mut desktop_monitor_error = None;
             let desktop_monitor = DesktopMonitor::start(move |event| {
@@ -390,7 +481,7 @@ impl Controller {
                             if reason == StartReason::User {
                                 restart_plan = None;
                             }
-                            let sunshine_ports = match sunshine_ports_for_plan(&plan) {
+                            let sunshine_groups = match sunshine_groups_for_plan(&plan) {
                                 Ok(ports) => ports,
                                 Err(error) => {
                                     diagnostics::log(
@@ -447,7 +538,7 @@ impl Controller {
                                     plan.groups.len()
                                 ),
                             );
-                            if !sunshine_ports.is_empty() {
+                            if !sunshine_groups.is_empty() {
                                 diagnostics::log(
                                     Level::Info,
                                     "controller",
@@ -456,7 +547,7 @@ impl Controller {
                                     format!(
                                         "selected capture={} for {} managed Sunshine instance(s); projected DDA processes={} (limit={})",
                                         sunshine_capture.as_str(),
-                                        sunshine_ports.len(),
+                                        sunshine_groups.len(),
                                         projected_desktop_duplication_processes(&plan),
                                         DESKTOP_DUPLICATION_PROCESS_LIMIT,
                                     ),
@@ -583,7 +674,7 @@ impl Controller {
                                         reporter,
                                         generation,
                                         session_id,
-                                        sunshine_ports,
+                                        sunshine_groups,
                                         sunshine_capture,
                                         cancel,
                                         recovery: HashMap::new(),
@@ -709,6 +800,14 @@ impl Controller {
                             request_stop(&active, &emit);
                             stop_requested = true;
                         }
+                        Message::Command(Command::RetrySunshine { id, retry_token }) => {
+                            if let Some(run) = active.as_mut()
+                                && let Some(starting) =
+                                    run.retry_sunshine(&sunshine_sender, id, retry_token)
+                            {
+                                emit(starting);
+                            }
+                        }
                         Message::Command(Command::RestartMapping { cancel }) => {
                             if !cancel.load(Ordering::Acquire) {
                                 if let Some(run) = active.as_ref() {
@@ -780,18 +879,20 @@ impl Controller {
                                 MappingEvent::GroupReady(group) => {
                                     let active = active.as_ref().expect("guard checked active run");
                                     if matches!(group.route, MappingRoute::StreamOnly)
-                                        && let (Some(display_id), Some(port)) = (
+                                        && let (Some(display_id), Some(stream)) = (
                                             group.sunshine_id.clone(),
-                                            active.sunshine_ports.get(&group.id).copied(),
+                                            active.sunshine_groups.get(&group.id),
                                         )
                                     {
-                                        sunshine_sender.start(
-                                            generation,
+                                        active.start_sunshine(
+                                            &sunshine_sender,
                                             group.id,
                                             display_id,
-                                            port,
-                                            active.sunshine_capture,
-                                            Arc::clone(&active.cancel),
+                                            stream.requested_port,
+                                            StartupOptions {
+                                                capture: active.sunshine_capture,
+                                                retry: false,
+                                            },
                                         );
                                     }
                                     emit(ControllerEvent::GroupReady(group));
@@ -870,19 +971,13 @@ impl Controller {
                                 MappingEvent::Topology { .. } => {}
                             }
                         }
-                        Message::Sunshine(event)
-                            if active.as_ref().is_some_and(|active| {
-                                active.generation == event.generation
-                                    && !active.cancel.load(Ordering::Acquire)
-                            }) =>
-                        {
-                            emit(ControllerEvent::Sunshine {
-                                id: event.group_id,
-                                display_id: event.display_id,
-                                requested_port: event.requested_port,
-                                port: event.port,
-                                error: event.error,
-                            });
+                        Message::Sunshine(event) => {
+                            if let Some(run) = active.as_mut()
+                                && let Some(result) =
+                                    run.sunshine_result(event, &mut next_retry_token)
+                            {
+                                emit(result);
+                            }
                         }
                         Message::Desktop(DesktopEvent::MonitorFailed) => {
                             let error = desktop_monitor_error.get_or_insert_with(||
@@ -910,7 +1005,6 @@ impl Controller {
                             }
                         }
                         Message::Desktop(_) => {}
-                        Message::Sunshine(_) => {}
                         Message::Mapping { .. } => {}
                     },
                 }
@@ -1373,12 +1467,21 @@ fn format_mapping_group_plan(group: &MappingGroupRequest) -> String {
     )
 }
 
-fn sunshine_ports_for_plan(plan: &MappingPlan) -> Result<HashMap<u32, u16>, String> {
+fn sunshine_groups_for_plan(plan: &MappingPlan) -> Result<HashMap<u32, SunshineGroup>, String> {
     plan.groups
         .iter()
         .enumerate()
         .filter(|(_, group)| matches!(group.route, MappingRoute::StreamOnly))
-        .map(|(slot, group)| sunshine::default_port_for_slot(slot).map(|port| (group.id, port)))
+        .map(|(slot, group)| {
+            let requested_port = sunshine::default_port_for_slot(slot)?;
+            Ok((
+                group.id,
+                SunshineGroup {
+                    requested_port,
+                    failed: None,
+                },
+            ))
+        })
         .collect()
 }
 
@@ -1666,7 +1769,12 @@ mod tests {
                 .into_iter()
                 .map(|id| (id, sunshine::default_port_for_slot(id as usize).unwrap()))
                 .collect();
-            assert_eq!(sunshine_ports_for_plan(&plan).unwrap(), expected);
+            let ports: HashMap<_, _> = sunshine_groups_for_plan(&plan)
+                .unwrap()
+                .into_iter()
+                .map(|(id, stream)| (id, stream.requested_port))
+                .collect();
+            assert_eq!(ports, expected);
             assert_eq!(projected_desktop_duplication_processes(&plan), processes);
         }
     }
@@ -1834,13 +1942,105 @@ mod tests {
             reporter,
             generation: 1,
             session_id: diagnostics::new_mapping_session_id(),
-            sunshine_ports: HashMap::new(),
+            sunshine_groups: HashMap::new(),
             sunshine_capture: CaptureBackend::Auto,
             cancel: Arc::new(AtomicBool::new(false)),
             recovery: HashMap::new(),
             recovery_jobs: HashMap::new(),
             interrupted_failure: None,
         }
+    }
+
+    #[test]
+    fn sunshine_retry_only_redeploys_the_failed_group_in_the_current_run() {
+        let (tx, rx) = mpsc::channel();
+        let supervisor =
+            sunshine::Supervisor::spawn_with_script(Err("test manager".into()), move |event| {
+                tx.send(event).unwrap();
+            });
+        let sender = supervisor.sender();
+        let plan = plan(vec![
+            MappingRoute::Mirror {
+                target: "test".into(),
+            },
+            MappingRoute::StreamOnly,
+            MappingRoute::StreamOnly,
+        ]);
+        let mut run = recovery_run();
+        run.sunshine_groups = sunshine_groups_for_plan(&plan).unwrap();
+        let mut next_token = 0;
+        let result = |generation, id, port, error: Option<&str>| DeploymentEvent {
+            generation,
+            group_id: id,
+            display_id: format!("display-{id}"),
+            port,
+            error: error.map(str::to_owned),
+        };
+        let token = |event| match event {
+            Some(ControllerEvent::Sunshine {
+                retry_token: Some(token),
+                ..
+            }) => token,
+            _ => panic!("expected a retryable Sunshine failure"),
+        };
+
+        // An exit after startup is retryable even if the report includes its previous port.
+        let exited = result(1, 1, Some(55_000), Some("process exited"));
+        let first = token(run.sunshine_result(exited.clone(), &mut next_token));
+        let sibling =
+            token(run.sunshine_result(result(1, 2, None, Some("startup")), &mut next_token));
+        assert!(run.retry_sunshine(&sender, 0, first).is_none());
+        assert!(run.retry_sunshine(&sender, 2, first).is_none());
+        assert!(matches!(
+            run.retry_sunshine(&sender, 1, first),
+            Some(ControllerEvent::Sunshine {
+                id: 1,
+                port: None,
+                error: None,
+                retry_token: None,
+                ..
+            })
+        ));
+        assert!(run.retry_sunshine(&sender, 1, first).is_none());
+        let deployment = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(deployment.generation, 1);
+        assert_eq!(deployment.group_id, 1);
+        assert_eq!(deployment.display_id, exited.display_id);
+        assert_eq!(deployment.error.as_deref(), Some("test manager"));
+        let second = token(run.sunshine_result(deployment, &mut next_token));
+        assert_ne!(first, second);
+        assert!(run.retry_sunshine(&sender, 1, first).is_none());
+        assert_eq!(run.sunshine_groups[&2].failed.as_ref().unwrap().0, sibling);
+
+        // Stop cancels a request even if the worker has not drained its command queue.
+        run.cancel.store(true, Ordering::Release);
+        assert!(run.retry_sunshine(&sender, 1, second).is_none());
+        assert!(
+            run.sunshine_result(exited.clone(), &mut next_token)
+                .is_none()
+        );
+
+        let mut restarted = recovery_run();
+        restarted.generation = 2;
+        restarted.sunshine_groups = sunshine_groups_for_plan(&plan).unwrap();
+        assert!(restarted.sunshine_result(exited, &mut next_token).is_none());
+        let current =
+            token(restarted.sunshine_result(result(2, 1, None, Some("startup")), &mut next_token));
+        assert!(restarted.retry_sunshine(&sender, 1, second).is_none());
+        assert!(restarted.retry_sunshine(&sender, 1, current).is_some());
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let ready = restarted.sunshine_result(result(2, 1, Some(55_001), None), &mut next_token);
+        assert!(matches!(
+            ready,
+            Some(ControllerEvent::Sunshine {
+                port: Some(55_001),
+                retry_token: None,
+                ..
+            })
+        ));
+        assert!(restarted.retry_sunshine(&sender, 1, current).is_none());
+        supervisor.shutdown();
+        assert!(rx.try_recv().is_err());
     }
 
     fn wait_stopped(rx: &mpsc::Receiver<ControllerEvent>) -> String {

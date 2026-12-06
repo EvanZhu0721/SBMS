@@ -483,7 +483,9 @@ pub(super) fn set_geometry_result(ui: &QuickAccess, result: SizingResult, config
         ui.set_geometry_configured(true);
         ui.set_geometry_summary(mode.as_str().into());
         ui.set_geometry_summary_detail(format!("Planned · {refresh}").into());
-        ui.set_state_detail("Ready to start".into());
+        if !ui.get_running() && !ui.get_busy() && !ui.get_restart_available() {
+            ui.set_state_detail("Ready to start".into());
+        }
     }
 }
 

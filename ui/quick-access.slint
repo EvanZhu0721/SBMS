@@ -114,10 +114,14 @@ export component QuickAccess inherits Window {
     in property <string> stream-result: "Configure the streaming screen";
     in property <string> stream-result-detail: "Reference geometry determines the virtual mode";
     in property <string> stream-error: "";
-    in property <bool> sunshine-panel-enabled: false;
+    in property <bool> sunshine-retry-enabled: false;
     in property <int> sunshine-state: 0;
     in property <int> sunshine-port: 0;
     in property <string> sunshine-lan-ip: "--";
+    in property <string> sunshine-error;
+    in property <string> sunshine-error-summary;
+    property <bool> streaming-failed: root.stream-only && root.running && !root.busy
+        && root.sunshine-state == 3 && !root.geometry-save-blocked && root.error-text == "";
     in property <[string]> profile-names;
     in property <string> active-profile-name: "default";
     in property <bool> profile-saving: false;
@@ -152,6 +156,7 @@ export component QuickAccess inherits Window {
     callback stream-edited();
     callback save-stream-config();
     callback open-sunshine-panel();
+    callback retry-sunshine();
     callback open-display-settings();
     callback disable-launch-intro();
     callback open-project-home();
@@ -208,10 +213,12 @@ export component QuickAccess inherits Window {
         geometry-configured: root.geometry-configured;
         geometry-summary: root.geometry-summary;
         geometry-summary-detail: root.geometry-summary-detail;
-        sunshine-panel-enabled: root.sunshine-panel-enabled;
+        sunshine-retry-enabled: root.sunshine-retry-enabled;
         sunshine-state: root.sunshine-state;
         sunshine-port: root.sunshine-port;
         sunshine-lan-ip: root.sunshine-lan-ip;
+        sunshine-error: root.sunshine-error-summary;
+        streaming-failed: root.streaming-failed;
         profile-names: root.profile-names;
         active-profile-name: root.active-profile-name;
         profile-saving: root.profile-saving;
@@ -233,6 +240,7 @@ export component QuickAccess inherits Window {
         add-group => { root.add-group(); }
         open-stream-config => { root.open-stream-config(); }
         open-sunshine-panel => { root.open-sunshine-panel(); }
+        retry-sunshine => { root.retry-sunshine(); }
         open-display-settings => { root.open-display-settings(); }
         open-profile-directory => { root.open-profile-directory(); }
         open-screen-size => { root.open-screen-size(); }
@@ -330,7 +338,7 @@ export component QuickAccess inherits Window {
     if root.page == QuickAccessPage.diagnostics : DiagnosticsPage {
         width: parent.width;
         height: parent.height;
-        diagnostic-summary: root.diagnostic-summary;
+        diagnostic-summary: root.streaming-failed ? root.sunshine-error : root.diagnostic-summary;
         diagnostic-text: root.diagnostic-text;
         diagnostic-path: root.diagnostic-path;
         diagnostic-action-error: root.diagnostic-action-error;

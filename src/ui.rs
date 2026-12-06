@@ -728,15 +728,17 @@ fn apply_event(
         ControllerEvent::GroupReady(info) => {
             let mut groups = group_state.lock().expect("group drafts poisoned");
             if let Some(group) = groups.iter_mut().find(|group| group.id == info.id) {
-                group.telemetry.ready = true;
-                group.telemetry.sunshine_id = info.sunshine_id;
+                group.telemetry.sunshine_id = info.sunshine_id.filter(|id| is_guid(id));
                 group.telemetry.sunshine_state = if !matches!(info.route, MappingRoute::StreamOnly)
                 {
                     SunshineState::Unavailable
-                } else if group.telemetry.sunshine_id.as_deref().is_some_and(is_guid) {
+                } else if group.telemetry.sunshine_id.is_some() {
                     SunshineState::Starting
                 } else {
-                    SunshineState::Failed
+                    SunshineState::Failed {
+                        reason: "Windows did not provide a valid display ID for Sunshine.".into(),
+                        retry_token: None,
+                    }
                 };
             }
             let active = *active_group.lock().expect("active group poisoned");
@@ -761,44 +763,29 @@ fn apply_event(
         ControllerEvent::Sunshine {
             id,
             display_id,
-            requested_port,
             port,
             error,
+            retry_token,
+            ..
         } => {
             let mut groups = group_state.lock().expect("group drafts poisoned");
-            let Some((index, group)) = groups.iter_mut().enumerate().find(|(_, group)| {
+            let Some(group) = groups.iter_mut().find(|group| {
                 group.id == id
+                    && group.stream_only
                     && group.telemetry.sunshine_id.as_deref() == Some(display_id.as_str())
             }) else {
                 return;
             };
-            let group_number = index + 1;
-            group.telemetry.sunshine_port = Some(port.unwrap_or(requested_port));
-            if error.is_some() {
-                group.telemetry.sunshine_state = SunshineState::Failed;
-            } else {
-                group.telemetry.sunshine_state = SunshineState::Ready;
-            }
+            group.telemetry.sunshine_state = match (error, port) {
+                (Some(reason), _) => SunshineState::Failed {
+                    reason,
+                    retry_token,
+                },
+                (None, Some(port)) => SunshineState::Ready(port),
+                (None, None) => SunshineState::Starting,
+            };
             let active = *active_group.lock().expect("active group poisoned");
             project_group_telemetry(ui, &tray, &groups, active);
-            drop(groups);
-
-            if let Some(error) = error {
-                let message = format!("Output {group_number} Sunshine: {error}");
-                let revision = error_revision.fetch_add(1, Ordering::Relaxed) + 1;
-                ui.set_error_text(message.as_str().into());
-                ui.set_diagnostic_summary(message.as_str().into());
-                let ui = ui.as_weak();
-                let error_revision = error_revision.clone();
-                slint::Timer::single_shot(Duration::from_secs(5), move || {
-                    if error_revision.load(Ordering::Relaxed) != revision {
-                        return;
-                    }
-                    if let Some(ui) = ui.upgrade() {
-                        ui.set_error_text("".into());
-                    }
-                });
-            }
         }
         ControllerEvent::State {
             state,
@@ -2505,6 +2492,7 @@ mod tests {
                     valid: ui.get_mapping_fps_valid(),
                     running: ui.get_running(),
                     error: ui.get_mapping_fps_error(),
+                    sunshine_failed: ui.get_stream_only() && ui.get_sunshine_state() == 3,
                     not_a_number: ui.get_mapping_fps_nan(),
                 }
             );
@@ -2666,37 +2654,71 @@ mod tests {
         assert_eq!(ui.get_actual_gpu(), "Actual GPU");
         apply(ControllerEvent::Gpu { id: 0, name: None });
         assert_eq!(ui.get_actual_gpu(), "");
-        apply(ControllerEvent::GroupReady(
-            crate::mapping::MappingGroupInfo {
+        let group_ready = |display_id: Option<&str>| {
+            ControllerEvent::GroupReady(crate::mapping::MappingGroupInfo {
                 id: 0,
                 mode: crate::session_gate::VirtualMode::default(),
                 rotation: Rotation::Deg0,
                 route: crate::mapping::MappingRoute::StreamOnly,
                 source_id: String::new(),
                 source_device_name: String::new(),
-                sunshine_id: Some(sunshine_id.into()),
-            },
-        ));
-        let sunshine = |error: Option<&str>| ControllerEvent::Sunshine {
+                sunshine_id: display_id.map(str::to_owned),
+            })
+        };
+        let sunshine = |port, error: Option<&str>| ControllerEvent::Sunshine {
             id: 0,
             display_id: sunshine_id.into(),
-            requested_port: 47989,
-            port: None,
+            port,
             error: error.map(str::to_owned),
+            retry_token: error.map(|_| 7),
         };
-        apply(sunshine(Some("Sunshine failed")));
+        apply(group_ready(None));
+        assert_eq!(ui.get_sunshine_state(), 3);
+        assert!(!ui.get_sunshine_retry_enabled());
+        assert!(ui.get_sunshine_error().contains("display ID"));
+        apply(group_ready(Some(sunshine_id)));
+        assert_eq!(ui.get_sunshine_state(), 1);
+        assert!(!ui.get_sunshine_retry_enabled());
+        ui.invoke_tab_selected(1);
+        let timeout = r"Sunshine did not open TCP port 47989 or 47990 within 20 seconds; see C:\ProgramData\SBMS\sunshine.log";
+        apply(sunshine(None, Some(timeout)));
+        assert_eq!(ui.get_sunshine_state(), 0);
+        assert_eq!(ui.get_sunshine_error(), "");
+        assert_eq!(ui.get_error_text(), "");
+        assert!(!tray.monitor().error);
+        assert!(!ui.get_sunshine_retry_enabled());
+        assert_ne!(ui.get_state_detail(), "Ready to start");
+        ui.invoke_tab_selected(0);
+        assert_eq!(ui.get_sunshine_state(), 3);
+        assert_eq!(ui.get_sunshine_error(), timeout);
+        assert_eq!(
+            ui.get_sunshine_error_summary(),
+            "Sunshine did not open TCP port 47989 or 47990 within 20 seconds"
+        );
+        assert!(ui.get_sunshine_retry_enabled());
+        assert_eq!(ui.get_sunshine_port(), 0);
         assert!(tray.monitor().error);
         assert!(!tray.monitor().not_a_number);
         // Recovery of either source must leave the other source's error visible.
         apply(mapping_state("Running", true, ""));
         assert!(tray.monitor().error);
+        apply(sunshine(None, None));
+        assert_eq!(ui.get_sunshine_state(), 1);
+        assert_eq!(ui.get_sunshine_error(), "");
+        assert!(!ui.get_sunshine_retry_enabled());
+        assert!(!tray.monitor().error);
         apply(mapping_state("Degraded", true, "capture failed"));
-        apply(sunshine(None));
+        apply(sunshine(Some(48089), None));
+        assert_eq!(ui.get_sunshine_state(), 2);
+        assert_eq!(ui.get_sunshine_port(), 48089);
         assert!(tray.monitor().error);
         apply(mapping_state("Running", true, ""));
         assert!(!tray.monitor().error);
         assert!(tray.monitor().not_a_number);
         apply(mapping_state("Stopped", false, ""));
+        apply(sunshine(None, Some("late event from stopped session")));
+        assert_eq!(ui.get_sunshine_state(), 0);
+        assert!(!ui.get_sunshine_retry_enabled());
         ui.set_selected_display(target_index);
         ui.invoke_display_selected();
         assert!(ui.get_geometry_configured());

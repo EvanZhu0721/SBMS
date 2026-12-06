@@ -594,6 +594,30 @@ Describe 'manage-sunshine-instance.ps1' {
         $stop.ExitCode | Should Be 0
     }
 
+    It 'times out a slow startup after 20 seconds and waits for the port on manual retry' {
+        $groupId = "pester-$([Guid]::NewGuid().ToString('N'))"
+        $layout = Get-InstanceLayout -Id $groupId
+        New-Item -ItemType Directory -Path $layout.Instance -Force | Out-Null
+        Write-ManagedTextFile -Path (Join-Path $layout.Instance 'ready-delay-ms') -Contents '26000'
+        $startArgs = @(
+            '-Action', 'Start', '-GroupId', $groupId,
+            '-DisplayId', '{23f8cce0-fefe-4a5b-9e14-abcdef012345}',
+            '-Port', [string](Get-FreeSunshineBasePort)
+        )
+        try {
+            $initial = Invoke-Manager -ManagerArguments $startArgs
+            $initial.ExitCode | Should Be 1
+            $initial.Json.message | Should Match 'within 20 seconds'
+            Test-Path -LiteralPath $layout.Manifest | Should Be $false
+
+            $retry = Invoke-Manager -ManagerArguments ($startArgs + '-RetryStartup')
+            $retry.ExitCode | Should Be 0
+            $retry.Json.status | Should Be 'started'
+        } finally {
+            $null = Invoke-Manager -ManagerArguments @('-Action', 'Stop', '-GroupId', $groupId)
+        }
+    }
+
     It 'cancels delayed readiness and removes only the process it just started' {
         $groupId = "pester-$([Guid]::NewGuid().ToString('N'))"
         $layout = Get-InstanceLayout -Id $groupId
