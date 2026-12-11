@@ -118,7 +118,7 @@ SBMS 先让 Windows 识别出一块 "虚拟显示器", 把应用窗口放到这�
 
 ### 不同尺寸与像素密度的多屏协作
 
-24寸2k显示器 + 27寸4k显示器.
+24寸2k显示器 + 27寸5k显示器.
 
 <p align="center">
   <img src="assets/readme/windows-display-layout.png" alt="Windows 显示设置中的桌面布局" width="498">
