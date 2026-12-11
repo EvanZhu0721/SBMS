@@ -9,7 +9,10 @@ use crate::config::{
     AppConfig, ConfigProfileStore, ConfigProfiles, DisplayOverrideStore, DisplayOverrides,
     MAX_CONFIG_PROFILES, ProfileRevision, ReferenceSource,
 };
-use crate::control::{TrayInstance, listen_for_config_reload, listen_for_shutdown};
+use crate::control::{
+    BoundMappingControl, MappingControlCommand, MappingControlResponder, MappingControlResponse,
+    TrayInstance, listen_for_config_reload, listen_for_shutdown,
+};
 use crate::controller::{Controller, ControllerEvent, DisplayOption};
 use crate::diagnostics::{self, Level};
 use crate::geometry::{
@@ -65,6 +68,44 @@ type ConfigStateRefs<'a> = (
     &'a Arc<AtomicBool>,
     &'a Arc<AtomicBool>,
 );
+
+#[derive(Clone, Default)]
+pub(super) struct CliControlWaiters {
+    start: Arc<Mutex<Option<MappingControlResponder>>>,
+    stop: Arc<Mutex<Option<MappingControlResponder>>>,
+}
+
+impl CliControlWaiters {
+    pub(super) fn set_start(&self, responder: MappingControlResponder) {
+        *self.start.lock().expect("CLI start responder poisoned") = Some(responder);
+    }
+
+    pub(super) fn set_stop(&self, responder: MappingControlResponder) {
+        *self.stop.lock().expect("CLI stop responder poisoned") = Some(responder);
+    }
+
+    pub(super) fn finish_start(&self, response: MappingControlResponse) {
+        if let Some(responder) = self
+            .start
+            .lock()
+            .expect("CLI start responder poisoned")
+            .take()
+        {
+            responder.respond(response);
+        }
+    }
+
+    pub(super) fn finish_stop(&self, response: MappingControlResponse) {
+        if let Some(responder) = self
+            .stop
+            .lock()
+            .expect("CLI stop responder poisoned")
+            .take()
+        {
+            responder.respond(response);
+        }
+    }
+}
 
 fn take_login_start(pending: &AtomicBool, event: &ControllerEvent) -> bool {
     match event {
@@ -141,6 +182,9 @@ pub fn run_host(_instance: TrayInstance, open_on_start: bool) -> Result<(), Box<
             let _ = slint::quit_event_loop();
         });
     })?;
+    // Bind before creating the native host window so CLI callers that wait for
+    // the window can immediately connect to the control channel.
+    let bound_mapping_control = BoundMappingControl::bind()?;
     let flyout = QuickAccess::new()?;
     let auto_map_on_login = ConfigProfileStore::default_store()
         .and_then(|store| store.list())
@@ -228,6 +272,7 @@ pub fn run_host(_instance: TrayInstance, open_on_start: bool) -> Result<(), Box<
     {
         let ui = flyout.as_weak();
         let displays = displays.clone();
+        let display_overrides = display_overrides.clone();
         let groups = groups.clone();
         let active_group = active_group.clone();
         let profile_revision = profile_revision.clone();
@@ -237,6 +282,7 @@ pub fn run_host(_instance: TrayInstance, open_on_start: bool) -> Result<(), Box<
         listen_for_config_reload(move || {
             let ui = ui.clone();
             let displays = displays.clone();
+            let display_overrides = display_overrides.clone();
             let groups = groups.clone();
             let active_group = active_group.clone();
             let profile_revision = profile_revision.clone();
@@ -258,6 +304,7 @@ pub fn run_host(_instance: TrayInstance, open_on_start: bool) -> Result<(), Box<
                     );
                     return;
                 }
+                reload_display_overrides(&ui, &displays, &display_overrides);
                 apply_config_reload(
                     &ui,
                     &tray,
@@ -279,6 +326,9 @@ pub fn run_host(_instance: TrayInstance, open_on_start: bool) -> Result<(), Box<
         &profile_revision,
         &error_revision,
     );
+    let cli_waiters = CliControlWaiters::default();
+    let event_cli_waiters = cli_waiters.clone();
+    let event_pending_login_start = pending_login_start.clone();
     let event_error_revision = error_revision.clone();
     let event_displays = displays.clone();
     let event_groups = groups.clone();
@@ -297,6 +347,17 @@ pub fn run_host(_instance: TrayInstance, open_on_start: bool) -> Result<(), Box<
             ControllerEvent::GroupReady(info) => refresh_notice_data(info),
             _ => None,
         };
+        let is_displays_event = matches!(&event, ControllerEvent::Displays(_));
+        let state_outcome = match &event {
+            ControllerEvent::State {
+                running,
+                busy,
+                detail,
+                error,
+                ..
+            } if !busy => Some((*running, detail.clone(), error.clone())),
+            _ => None,
+        };
         let refresh_notices = event_refresh_notices.clone();
         let hide_notices = matches!(
             &event,
@@ -306,7 +367,8 @@ pub fn run_host(_instance: TrayInstance, open_on_start: bool) -> Result<(), Box<
                     ..
                 }
         );
-        let pending_login_start = pending_login_start.clone();
+        let cli_waiters = event_cli_waiters.clone();
+        let pending_login_start = event_pending_login_start.clone();
         let ui = ui.clone();
         let tray = event_tray.clone();
         let error_revision = event_error_revision.clone();
@@ -382,6 +444,34 @@ pub fn run_host(_instance: TrayInstance, open_on_start: bool) -> Result<(), Box<
                         }
                     }
                 }
+                if is_displays_event && !ui.get_busy() && !ui.get_running() {
+                    cli_waiters.finish_start(MappingControlResponse::Failed {
+                        message: current_ui_error(&ui, "Mapping plan needs attention"),
+                    });
+                }
+                if let Some((running, detail, error)) = state_outcome {
+                    if running {
+                        let count = groups.lock().expect("group drafts poisoned").len();
+                        cli_waiters.finish_start(MappingControlResponse::Started { groups: count });
+                    } else {
+                        let start_message = if !error.is_empty() {
+                            error.clone()
+                        } else if !detail.is_empty() {
+                            detail
+                        } else {
+                            "Couldn’t start mapping".into()
+                        };
+                        cli_waiters.finish_start(MappingControlResponse::Failed {
+                            message: start_message,
+                        });
+                        if error.is_empty() {
+                            cli_waiters.finish_stop(MappingControlResponse::Stopped);
+                        } else {
+                            cli_waiters
+                                .finish_stop(MappingControlResponse::Failed { message: error });
+                        }
+                    }
+                }
             }
         });
     });
@@ -395,7 +485,108 @@ pub fn run_host(_instance: TrayInstance, open_on_start: bool) -> Result<(), Box<
         display_overrides.clone(),
         profile_revision.clone(),
     );
-    register_lifecycle_handlers(&flyout, &sender, &handler_state, &error_revision);
+    register_lifecycle_handlers(
+        &flyout,
+        &sender,
+        &handler_state,
+        &error_revision,
+        &cli_waiters,
+    );
+    let _mapping_control = {
+        let ui = flyout.as_weak();
+        let sender = sender.clone();
+        let tray = tray_handle.clone();
+        let displays = displays.clone();
+        let display_overrides = display_overrides.clone();
+        let groups = groups.clone();
+        let active_group = active_group.clone();
+        let profile_revision = profile_revision.clone();
+        let error_revision = error_revision.clone();
+        let cli_waiters = cli_waiters.clone();
+        let pending_login_start = pending_login_start.clone();
+        bound_mapping_control.start(move |command, responder| {
+            let ui = ui.clone();
+            let sender = sender.clone();
+            let tray = tray.clone();
+            let displays = displays.clone();
+            let display_overrides = display_overrides.clone();
+            let groups = groups.clone();
+            let active_group = active_group.clone();
+            let profile_revision = profile_revision.clone();
+            let error_revision = error_revision.clone();
+            let cli_waiters = cli_waiters.clone();
+            let pending_login_start = pending_login_start.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(ui) = ui.upgrade() else {
+                    return;
+                };
+                pending_login_start.store(false, Ordering::Release);
+                match command {
+                    MappingControlCommand::Start => {
+                        if ui.get_running() && !ui.get_busy() {
+                            let count = groups.lock().expect("group drafts poisoned").len();
+                            responder
+                                .respond(MappingControlResponse::AlreadyRunning { groups: count });
+                            return;
+                        }
+                        if ui.get_busy() || ui.get_start_refresh_pending() {
+                            responder.respond(MappingControlResponse::Failed {
+                                message: "SBMS is currently busy changing mapping state".into(),
+                            });
+                            return;
+                        }
+                        reload_display_overrides(&ui, &displays, &display_overrides);
+                        if ui.get_screen_size_save_blocked() {
+                            let error = ui.get_screen_size_error().to_string();
+                            responder.respond(MappingControlResponse::Failed {
+                                message: if error.is_empty() {
+                                    "Display overrides file is invalid".into()
+                                } else {
+                                    error
+                                },
+                            });
+                            return;
+                        }
+                        let reloaded = apply_config_reload(
+                            &ui,
+                            &tray,
+                            &displays,
+                            &groups,
+                            &active_group,
+                            &profile_revision,
+                            &error_revision,
+                        );
+                        if !reloaded || ui.get_geometry_save_blocked() {
+                            responder.respond(MappingControlResponse::Failed {
+                                message: current_ui_error(&ui, "Configuration reload failed"),
+                            });
+                            return;
+                        }
+                        cli_waiters.set_start(responder);
+                        ui.set_start_refresh_pending(true);
+                        ui.set_busy(true);
+                        ui.set_state("Starting".into());
+                        ui.set_state_detail("Reading display information…".into());
+                        ui.set_error_text("".into());
+                        sender.refresh();
+                    }
+                    MappingControlCommand::Stop => {
+                        if !ui.get_running() && !ui.get_busy() && !ui.get_start_refresh_pending() {
+                            responder.respond(MappingControlResponse::NotRunning);
+                            return;
+                        }
+                        if ui.get_start_refresh_pending() && !ui.get_running() {
+                            ui.invoke_stop();
+                            responder.respond(MappingControlResponse::Stopped);
+                            return;
+                        }
+                        cli_waiters.set_stop(responder);
+                        ui.invoke_stop();
+                    }
+                }
+            });
+        })?
+    };
     {
         let ui = flyout.as_weak();
         flyout.on_set_auto_map_on_login(move |enabled| {
@@ -852,6 +1043,7 @@ fn apply_event(
             tray.set_status(state);
             if !running && !busy && pending_config_reload.swap(false, Ordering::AcqRel) {
                 let restart = pending_profile_restart.swap(false, Ordering::AcqRel);
+                reload_display_overrides(ui, display_metadata, display_overrides);
                 let reloaded = apply_config_reload(
                     ui,
                     &tray,
@@ -1700,6 +1892,54 @@ fn refresh_profile_projection(ui: &QuickAccess) -> Result<(), String> {
     Ok(())
 }
 
+fn current_ui_error(ui: &QuickAccess, fallback: &str) -> String {
+    let error_text = ui.get_error_text();
+    if !error_text.trim().is_empty() {
+        return error_text.to_string();
+    }
+    let geometry_error = ui.get_geometry_error();
+    if !geometry_error.trim().is_empty() {
+        return geometry_error.to_string();
+    }
+    let screen_size_error = ui.get_screen_size_error();
+    if !screen_size_error.trim().is_empty() {
+        return screen_size_error.to_string();
+    }
+    fallback.to_string()
+}
+
+fn reload_display_overrides(
+    ui: &QuickAccess,
+    displays: &Arc<Mutex<Vec<DisplayOption>>>,
+    display_overrides: &Arc<Mutex<DisplayOverrides>>,
+) {
+    match DisplayOverrideStore::default_store().and_then(|store| store.load()) {
+        Ok(outcome) => {
+            ui.set_screen_size_save_blocked(outcome.warning.is_some());
+            ui.set_screen_size_error(outcome.warning.as_deref().unwrap_or("").into());
+            *display_overrides
+                .lock()
+                .expect("display overrides poisoned") = outcome.overrides.clone();
+            let mut displays = displays.lock().expect("display metadata poisoned");
+            apply_display_overrides(&mut displays, &outcome.overrides);
+            if ui.get_page() == QuickAccessPage::ScreenSize {
+                populate_screen_size_page(ui, &displays, false);
+            }
+        }
+        Err(error) => {
+            diagnostics::log(
+                Level::Warn,
+                "config",
+                "override-reload",
+                None,
+                error.to_string(),
+            );
+            ui.set_screen_size_save_blocked(true);
+            ui.set_screen_size_error(error.to_string().into());
+        }
+    }
+}
+
 fn project_profiles(ui: &QuickAccess, profiles: &ConfigProfiles) {
     let names = profiles
         .profiles
@@ -1708,6 +1948,7 @@ fn project_profiles(ui: &QuickAccess, profiles: &ConfigProfiles) {
         .collect::<Vec<_>>();
     ui.set_profile_names(ModelRc::new(Rc::new(VecModel::from(names))));
     ui.set_active_profile_name(profiles.active_profile.as_str().into());
+    ui.set_auto_map_on_login(profiles.auto_map_on_login);
     ui.set_max_profile_count(MAX_CONFIG_PROFILES as i32);
 }
 

@@ -1080,6 +1080,47 @@ fn native_physical_preservation_restores_os_relocation_and_does_not_write_unchan
 }
 
 #[test]
+fn minimized_physical_window_recognizes_topology_dpi_readback_without_repositioning() {
+    use windows::Win32::Foundation::POINT;
+
+    // Task Manager before and after virtual display removal, before SBMS wrote
+    // any placement. A second run captured a different restore rectangle.
+    for (before, after) in [
+        (rect(-72, 388, 3989, 2401), rect(-115, 621, 4032, 2168)),
+        (rect(-8, 247, 3984, 2550), rect(-13, 395, 3989, 2402)),
+        // Reading 4 physical pixels on the coarser grid rounds to 3.
+        (rect(3, 247, 3973, 2550), rect(4, 395, 3972, 2402)),
+    ] {
+        let mut saved = observation();
+        saved.iconic = true;
+        saved.dpi = 120;
+        saved.outer = rect(-51200, -51200, 502, 80);
+        saved.placement.ptMinPosition = POINT {
+            x: -32000,
+            y: -32000,
+        };
+        saved.placement.rcNormalPosition = before;
+        let mut current = saved;
+        current.placement.ptMinPosition = POINT {
+            x: -51200,
+            y: -51200,
+        };
+        current.placement.rcNormalPosition = after;
+        assert!(unchanged_minimized_geometry(saved, current));
+
+        let mut changed = current;
+        changed.placement.rcNormalPosition.left += 2;
+        assert!(!unchanged_minimized_geometry(saved, changed));
+        changed = current;
+        changed.placement.rcNormalPosition.bottom -= 1;
+        assert!(!unchanged_minimized_geometry(saved, changed));
+        changed = current;
+        changed.placement.ptMinPosition = saved.placement.ptMinPosition;
+        assert!(!unchanged_minimized_geometry(saved, changed));
+    }
+}
+
+#[test]
 fn minimized_restore_rect_preserves_size_and_only_tolerates_rounding() {
     let mut actual = observation();
     actual.iconic = true;

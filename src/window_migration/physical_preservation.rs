@@ -125,6 +125,49 @@ pub(super) fn preserved_normal_position(
     normal_position(&saved.window, normal, current)
 }
 
+pub(super) fn unchanged_minimized_geometry(
+    saved: WindowObservation,
+    current: WindowObservation,
+) -> bool {
+    // Removing a display can change the coordinate scale reported for the
+    // minimized icon and the restore origin, even on an unmoved physical
+    // monitor. The icon's screen rectangle and the far corner stay fixed.
+    let before = saved.placement;
+    let after = current.placement;
+    let previous_icon = before.ptMinPosition;
+    let icon = after.ptMinPosition;
+    if !saved.iconic
+        || !current.iconic
+        || current.dpi != saved.dpi
+        || current.outer != saved.outer
+        || previous_icon.x >= -1
+        || previous_icon.x != previous_icon.y
+        || icon.x == previous_icon.x
+        || icon.x >= -1
+        || icon.x != icon.y
+        || (icon.x, icon.y) != (current.outer.left, current.outer.top)
+    {
+        return false;
+    }
+    let a = before.rcNormalPosition;
+    let b = after.rcNormalPosition;
+    let before_scale = -i64::from(previous_icon.x);
+    let after_scale = -i64::from(icon.x);
+    // Either grid may be coarser. Half a pixel on that grid is the maximum
+    // rounding error for two readings of the same origin.
+    let same_coordinate = |old, new| {
+        (i64::from(old) * after_scale - i64::from(new) * before_scale).abs()
+            <= before_scale.max(after_scale) / 2
+    };
+    a.right > a.left
+        && a.bottom > a.top
+        && b.right > b.left
+        && b.bottom > b.top
+        && (a.right, a.bottom) == (b.right, b.bottom)
+        && same_coordinate(a.left, b.left)
+        && same_coordinate(a.top, b.top)
+}
+
 pub(super) fn restore_physical_window(
     saved: &PhysicalWindowSnapshot,
     target_rect: RECT,
@@ -135,7 +178,8 @@ pub(super) fn restore_physical_window(
         return Ok(());
     };
     let monitor = default_monitor(target_rect)?;
-    let normal = preserved_normal_position(saved, &default_monitor(normal_target_rect)?)?;
+    let normal_monitor = default_monitor(normal_target_rect)?;
+    let normal = preserved_normal_position(saved, &normal_monitor)?;
     let expected = saved.observation;
     let state = if expected.iconic {
         WindowState::Minimized
@@ -153,6 +197,7 @@ pub(super) fn restore_physical_window(
             monitor.rcMonitor.top - saved.monitor.rcMonitor.top,
         )?)
     };
+    let restore_maximized = windows::Win32::UI::WindowsAndMessaging::WPF_RESTORETOMAXIMIZED.0;
     let goal = WindowGoal {
         state,
         monitor: Some(monitor.rcMonitor),
@@ -165,25 +210,25 @@ pub(super) fn restore_physical_window(
         },
         outer,
         normal: Some(normal),
+        restore_to_maximized: Some(expected.placement.flags.0 & restore_maximized != 0),
         ..WindowGoal::default()
     };
-    let restore_maximized = windows::Win32::UI::WindowsAndMessaging::WPF_RESTORETOMAXIMIZED.0;
-    if goal.matches(&current, goal.current_monitor())
-        && (current.placement.flags.0 & restore_maximized)
-            == (expected.placement.flags.0 & restore_maximized)
+    let target = goal.current_monitor();
+    if goal.matches(&current, target)
+        || (saved.monitor.rcMonitor == monitor.rcMonitor
+            && saved.normal_monitor.rcMonitor == normal_monitor.rcMonitor
+            && saved.normal_monitor.rcWork == normal_monitor.rcWork
+            && unchanged_minimized_geometry(expected, current)
+            && WindowGoal {
+                normal: None,
+                ..goal
+            }
+            .matches(&current, target))
     {
         return Ok(());
     }
     log_window_state("physical-repair", entry, Some(monitor.rcMonitor));
-    let requested = outer.unwrap_or(screen_position(
-        entry,
-        normal,
-        &default_monitor(normal_target_rect)?,
-    )?);
-    let goal = WindowGoal {
-        restore_to_maximized: Some(expected.placement.flags.0 & restore_maximized != 0),
-        ..goal
-    };
+    let requested = outer.unwrap_or(screen_position(entry, normal, &normal_monitor)?);
     execute_layout(entry, requested, &monitor, goal)?;
     log_window_state("physical-repaired", entry, Some(monitor.rcMonitor));
     Ok(())
