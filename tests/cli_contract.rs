@@ -31,6 +31,10 @@ impl TestRoot {
     fn profiles_path(&self) -> PathBuf {
         self.0.join("SBMS").join("config-profiles-v1.json")
     }
+
+    fn overrides_path(&self) -> PathBuf {
+        self.0.join("SBMS").join("display-overrides-v1.json")
+    }
 }
 
 impl Drop for TestRoot {
@@ -56,6 +60,8 @@ fn usage() -> &'static str {
   sbms --version
   sbms list
   sbms gpus
+  sbms start
+  sbms stop
   sbms map [--target <monitor-device-path>] [--hold-ms <milliseconds>]
   sbms plan validate <plan.json>
   sbms plan run <plan.json> [--hold-ms <milliseconds>]
@@ -65,6 +71,9 @@ fn usage() -> &'static str {
   sbms config export <profile> <file.json> [--force]
   sbms config activate|delete <profile>
   sbms config reload
+  sbms config auto-map [<on|off>]
+  sbms config set-size <monitor-device-path> <diagonal-inches> [<width>:<height>]
+  sbms config clear-size <monitor-device-path>
   sbms config set-target <monitor-device-path>|clear-target|reset
   sbms shutdown
   sbms ui
@@ -83,7 +92,13 @@ fn cli_version_and_usage_have_stable_output_and_exit_codes() {
     );
     assert_eq!(text(&output.stderr), "");
 
-    for arguments in [&[][..], &["unknown"], &["--version", "extra"]] {
+    for arguments in [
+        &[][..],
+        &["unknown"],
+        &["--version", "extra"],
+        &["start", "extra"],
+        &["stop", "extra"],
+    ] {
         let root = TestRoot::new("usage");
         let output = run(&root, arguments);
 
@@ -310,4 +325,75 @@ fn plan_validation_reports_valid_and_empty_plans() {
 
     assert_eq!(empty.status.code(), Some(1));
     assert!(text(&empty.stderr).contains("at least one mapping group is required"));
+}
+
+#[test]
+fn config_auto_map_and_display_size_overrides_persist_and_preserve_corrupt_files() {
+    let root = TestRoot::new("auto-map-and-size");
+
+    let initial = run(&root, &["config", "auto-map"]);
+    assert!(initial.status.success(), "{}", text(&initial.stderr));
+    assert_eq!(text(&initial.stdout), "auto_map_on_login=false\n");
+
+    let enabled = run(&root, &["config", "auto-map", "on"]);
+    assert!(enabled.status.success(), "{}", text(&enabled.stderr));
+    assert!(text(&enabled.stdout).starts_with("auto_map_on_login=true reload="));
+    assert_eq!(
+        text(&run(&root, &["config", "auto-map"]).stdout),
+        "auto_map_on_login=true\n"
+    );
+
+    let disabled = run(&root, &["config", "auto-map", "off"]);
+    assert!(disabled.status.success(), "{}", text(&disabled.stderr));
+    assert!(text(&disabled.stdout).starts_with("auto_map_on_login=false reload="));
+
+    let bad_flag = run(&root, &["config", "auto-map", "maybe"]);
+    assert_eq!(bad_flag.status.code(), Some(2));
+    assert_eq!(text(&bad_flag.stderr), usage());
+
+    let set_a = run(&root, &["config", "set-size", "display-a", "27", "16:9"]);
+    assert!(set_a.status.success(), "{}", text(&set_a.stderr));
+    assert!(text(&set_a.stdout).starts_with("display_size=display-a inches=27 reload="));
+
+    let set_b = run(&root, &["config", "set-size", "display-b", "15.6"]);
+    assert!(set_b.status.success(), "{}", text(&set_b.stderr));
+
+    let overrides: Value =
+        serde_json::from_slice(&fs::read(root.overrides_path()).unwrap()).unwrap();
+    assert_eq!(overrides["version"], 1);
+    assert_eq!(overrides["displays"].as_array().unwrap().len(), 2);
+    assert_eq!(overrides["displays"][0]["display_id"], "display-a");
+    assert_eq!(overrides["displays"][0]["diagonal_inches"], 27.0);
+    assert_eq!(
+        overrides["displays"][0]["aspect_ratio"],
+        json!({"width": 16, "height": 9})
+    );
+    assert_eq!(overrides["displays"][1]["display_id"], "display-b");
+    assert_eq!(overrides["displays"][1]["diagonal_inches"], 15.6);
+
+    let invalid_ratio = run(&root, &["config", "set-size", "display-a", "27", "16:0"]);
+    assert_eq!(invalid_ratio.status.code(), Some(1));
+
+    let cleared = run(&root, &["config", "clear-size", "display-a"]);
+    assert!(cleared.status.success(), "{}", text(&cleared.stderr));
+    assert!(text(&cleared.stdout).starts_with("cleared_size=display-a removed=true reload="));
+
+    let cleared_again = run(&root, &["config", "clear-size", "display-a"]);
+    assert!(cleared_again.status.success());
+    assert!(
+        text(&cleared_again.stdout).starts_with("cleared_size=display-a removed=false reload=")
+    );
+
+    let corrupt_root = TestRoot::new("corrupt-overrides");
+    fs::create_dir_all(corrupt_root.overrides_path().parent().unwrap()).unwrap();
+    let corrupt_bytes = b"{not-valid-json";
+    fs::write(corrupt_root.overrides_path(), corrupt_bytes).unwrap();
+
+    let refused = run(&corrupt_root, &["config", "set-size", "display-a", "24"]);
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(text(&refused.stderr).contains("cannot update display overrides"));
+    assert_eq!(
+        fs::read(corrupt_root.overrides_path()).unwrap(),
+        corrupt_bytes
+    );
 }

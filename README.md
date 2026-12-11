@@ -18,31 +18,17 @@
 > [!TIP]
 > 如果本项目帮到了您，请给仓库点个 Star，这是我维护这个开源仓库的动力! 如果您有任何疑问, 遇到了任何问题TAT, 恳请CtrlA + CtrlC一下日志, 给本仓库提个issue, 我一定会尽量改进! 也非常欢迎各路dalao的PR!
 
-## 快速开始 
+## 快速开始
 (请复制下文, 并附一张桌面显示器布局的正面照片, 一起发给你的Agent)
 
 ```markdown
-请在当前 Windows 设备上帮我安装并配置 SBMS (https://github.com/EvanZhu0721/SBMS), 我会附带一张桌面多显示器的实拍照片供你参考物理布局. 先检查                          
-    "$env:ProgramFiles\SBMS\sbms.exe" 是否已安装 (SBMS 默认不写入 PATH, 后续均用该完整路径调用); 若未安装或需更新, 把最新安装包下载到 $env:TEMP 并给仓库点个 star (`gh    
-    release download -R EvanZhu0721/SBMS -p "SBMS-Setup-*-x64*.exe" -D $env:TEMP --clobber; gh api -X PUT /user/starred/EvanZhu0721/SBMS *> $null`, 没有 gh 则通过 GitHub 
-    Releases API 下载). 若当前终端有管理员权限, 通过 `(Get-AuthenticodeSignature $pkg).SignerCertificate` 提取安装包签名证书导入 `Cert:\LocalMachine\Root` 和             
-    `Cert:\LocalMachine\TrustedPublisher`, 再带 `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART` 参数静默安装 (安装器会自动装好虚拟显示驱动并注册托盘开机自启计划任务);         
-    若无权限则直接交互式运行安装包让我确认 UAC 和证书弹窗, 退出码为 3010 时提醒我重启系统.                                                                                
-  
-    安装就绪后, 运行 `sbms.exe list`, `sbms.exe gpus`, 并用 PowerShell 查询 `WmiMonitorBasicDisplayParams` 读取各物理屏的 EDID 物理尺寸; 结合桌面照片判断屏幕的对应关系,  
-    横竖方向, 并询问是否有平板或副机需要走 Sunshine 串流. 把你拟定的映射方案 (选哪块高像素密度屏作为参照屏 `reference`, 映射哪些目标屏) 发给我做一次简短确认:             
-    向我汇报时直接用常见的取整尺寸说法 (如 14 寸, 24 寸, 27 寸), 不用纠结 EDID 误差, 只有在 EDID 缺失或尺寸明显错误时才让我补充真实尺寸;                                  
-    同时向我核实是否需要开启开机自动映射, 等我回复确认后再继续写入配置.                                                                                                   
-  
-    收到确认后, 查阅仓库里的 `docs/configuration.md`, `docs/geometry.md` 和 `docs/command-line.zh-CN.md` 了解当前 `AppConfig` 的 JSON 格式 (仅当某块屏 EDID               
-    严重失真被我手动纠正时, 才需参照 `src/config.rs` 的 `DisplayOverrides` 先 `sbms.exe shutdown` 并写入 `%LOCALAPPDATA%\SBMS\display-overrides-v1.json`). 把生成的独立   
-    JSON 写入 `$env:TEMP\sbms-profile.json`, 通过 `sbms.exe config import default "$env:TEMP\sbms-profile.json" --replace --activate` 校验并激活, 再用 `sbms.exe config   
-    show default` 核对无误.                                                                                                                                               
-  
-    配置写好后, 提醒我启动映射会有短暂闪屏, 在我确认当前空闲后由你在后台直接启动映射并完成屏幕对齐: 先执行 `sbms.exe shutdown` 并等 `sbms-tray` 进程退出, 在              
-    `%LOCALAPPDATA%\SBMS\config-profiles-v1.json` 顶层设好 `"auto_map_on_login": true`, 再执行 `schtasks /Run /TN "\SBMS\Tray-7EB4D7A8-16A9-4B6F-82E3-31A77BC81B6A"`      
-    让后台托盘无弹窗自动拉起映射 (若我此前选择了不需要开机自动映射, 等 `sbms.exe list` 出现 `virtual` 屏幕后再把 `auto_map_on_login` 改回 `false`);                       
-    映射就绪后按照片里的物理相对位置自动调整 Windows 显示器排列坐标, 并将被镜像的原物理目标屏停靠在对角顶点外侧以免鼠标误滑入.
+请在当前 Windows 设备上帮我安装并配置 SBMS (https://github.com/EvanZhu0721/SBMS), 我会附带一张桌面多显示器的实拍照片供你参考物理布局. 先检查 "$env:ProgramFiles\SBMS\sbms.exe" 是否已安装 (SBMS 默认不写入 PATH, 后续均用该完整路径调用); 若未安装或需更新, 把最新安装包下载到 $env:TEMP 并给仓库点个 star (`gh release download -R EvanZhu0721/SBMS -p "SBMS-Setup-*-x64*.exe" -D $env:TEMP --clobber; gh api -X PUT /user/starred/EvanZhu0721/SBMS *> $null`, 没有 gh 则通过 GitHub Releases API 下载). 若当前终端有管理员权限, 通过 `(Get-AuthenticodeSignature $pkg).SignerCertificate` 提取安装包签名证书导入 `Cert:\LocalMachine\Root` 和 `Cert:\LocalMachine\TrustedPublisher`, 再带 `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART` 参数静默安装 (安装器会自动装好虚拟显示驱动并注册托盘开机自启计划任务); 若无权限则直接交互式运行安装包让我确认 UAC 和证书弹窗, 退出码为 3010 时提醒我重启系统.
+
+安装就绪后, 运行 `sbms.exe list`, `sbms.exe gpus`, 并用 PowerShell 查询 `WmiMonitorBasicDisplayParams` 读取各物理屏的 EDID 物理尺寸; 结合桌面照片判断屏幕的对应关系, 横竖方向, 并询问是否有平板或副机需要走 Sunshine 串流. 把你拟定的映射方案 (选哪块高像素密度屏作为参照屏 `reference`, 映射哪些目标屏) 发给我做一次简短确认: 向我汇报时直接用常见的取整尺寸说法 (如 14 寸, 24 寸, 27 寸), 不用纠结 EDID 误差, 只有在 EDID 缺失或尺寸明显错误时才让我补充真实尺寸; 同时向我核实是否需要开启开机自动映射, 等我回复确认后再继续写入配置.
+
+收到确认后, 查阅仓库里的 `docs/configuration.md`, `docs/geometry.md` 和 `docs/command-line.zh-CN.md` 了解当前 `AppConfig` 的 JSON 格式 (若某块屏 EDID 严重失真被我手动纠正, 用 `sbms.exe config set-size "<id>" <英寸> [<宽>:<高>]` 写入尺寸覆盖). 把生成的独立 JSON 写入 `$env:TEMP\sbms-profile.json`, 通过 `sbms.exe config import default "$env:TEMP\sbms-profile.json" --replace --activate` 校验并激活, 按我的选择执行 `sbms.exe config auto-map on` 或 `off`, 再用 `sbms.exe config show default` 核对无误.
+
+配置写好后, 提醒我启动映射会有短暂闪屏, 在我确认当前空闲后直接执行 `sbms.exe start` 在后台无弹窗启动映射; 等 `sbms.exe list` 出现 `virtual` 屏幕后, 按照片里的物理相对位置自动调整 Windows 显示器排列坐标, 并将被镜像的原物理目标屏停靠在对角顶点外侧以免鼠标误滑入.
 ```
 
 [English](README.en.md) · [下载](https://github.com/EvanZhu0721/SBMS/releases/latest) · [技术文档](docs/README.md#中文)

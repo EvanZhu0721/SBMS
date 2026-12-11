@@ -51,6 +51,9 @@ sbms config export <profile> <file.json> [--force]
 sbms config activate <profile>
 sbms config delete <profile>
 sbms config reload
+sbms config auto-map [<on|off>]
+sbms config set-size <monitor-device-path> <diagonal-inches> [<width>:<height>]
+sbms config clear-size <monitor-device-path>
 sbms config set-target <monitor-device-path>
 sbms config clear-target
 sbms config reset
@@ -74,7 +77,14 @@ sbms config reset
   never be used as an export destination, even with `--force`.
 - `activate` atomically changes the active profile and requests a live reload.
 - `delete` rejects the active profile and unknown profiles.
-- `reload` requests that the running tray reload the already-active profile.
+- `reload` requests that the running tray reload the already-active profile and
+  display overrides.
+- `auto-map` prints `auto_map_on_login=<true|false>` when called without a value,
+  or sets the global login auto-mapping preference (`on`/`off`) and requests a
+  live reload.
+- `set-size` and `clear-size` atomically update or remove a per-display physical
+  diagonal/aspect-ratio override in `%LOCALAPPDATA%\SBMS\display-overrides-v1.json`
+  and request a live reload.
 - `set-target`, `clear-target` and `reset` update only the active profile and
   request a live reload.
 

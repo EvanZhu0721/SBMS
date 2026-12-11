@@ -124,6 +124,69 @@ pub fn route_tray(open_requested: bool) -> Result<LaunchDisposition, LaunchError
     }
 }
 
+pub fn ensure_background_tray() -> Result<(), LaunchError> {
+    if let Some(hwnd) = find_host_window() {
+        route_to_existing(hwnd, false)?;
+        return Ok(());
+    }
+
+    diagnostics::log(
+        Level::Info,
+        "launch",
+        "ensure-background-tray",
+        None,
+        "starting the elevated background tray host for CLI control",
+    );
+    let _guard = acquire_manual_launch_guard()?;
+    if let Err(task_error) = start_registered_task()
+        && !(current_process_is_elevated()? && spawn_sibling_background_tray()?)
+    {
+        return Err(task_error);
+    }
+
+    let deadline = Instant::now() + START_TIMEOUT;
+    loop {
+        if let Some(hwnd) = find_host_window() {
+            route_to_existing(hwnd, false)?;
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(LaunchError(
+                "The elevated SBMS tray did not become ready. Repair or reinstall SBMS, then try again."
+                    .into(),
+            ));
+        }
+        thread::sleep(POLL_INTERVAL);
+    }
+}
+
+fn spawn_sibling_background_tray() -> Result<bool, LaunchError> {
+    let Ok(current) = std::env::current_exe() else {
+        return Ok(false);
+    };
+    let Some(parent) = current.parent() else {
+        return Ok(false);
+    };
+    let tray = parent.join("sbms-tray.exe");
+    if !tray.is_file() {
+        return Ok(false);
+    }
+    Command::new(&tray)
+        .arg("--background")
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| true)
+        .map_err(|error| {
+            LaunchError(format!(
+                "Could not start sibling SBMS tray at {}: {error}",
+                tray.display()
+            ))
+        })
+}
+
 pub fn tray_open_requested(
     arguments: impl IntoIterator<Item = OsString>,
 ) -> Result<bool, LaunchError> {

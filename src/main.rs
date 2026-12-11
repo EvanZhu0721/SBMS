@@ -9,9 +9,13 @@ use std::time::Duration;
 use sbms::config::{
     ConfigError, ConfigProfileStore, ConfigStore, DisplayOverrideStore, GroupRouteConfig,
 };
+use sbms::control::{
+    MappingControlCommand, MappingControlResponse, request_mapping_control,
+    request_mapping_control_if_running,
+};
 use sbms::diagnostics::{self, Level, MappingSessionId};
 use sbms::display::{active_displays, unique_physical_display};
-use sbms::geometry::Rotation;
+use sbms::geometry::{AspectRatio, Rotation};
 use sbms::launch_broker::{self, LaunchDisposition};
 use sbms::mapping::{
     MappingError, MappingEvent, MappingGroupRequest, MappingPlan, MappingRoute, MappingSession,
@@ -81,6 +85,8 @@ fn run() -> Result<(), Box<dyn Error>> {
             println!("{}", serde_json::to_string_pretty(&rows)?);
             Ok(())
         }
+        Some("start") => start(arguments),
+        Some("stop") => stop(arguments),
         Some("map") => map(arguments),
         Some("plan") => plan(arguments),
         Some("config") => config(arguments),
@@ -227,6 +233,43 @@ fn route_name(route: &MappingRoute) -> &'static str {
     match route {
         MappingRoute::Mirror { .. } => "mirror",
         MappingRoute::StreamOnly => "stream_only",
+    }
+}
+
+fn start(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> {
+    if arguments.next().is_some() {
+        usage();
+    }
+    launch_broker::ensure_background_tray()?;
+    match request_mapping_control(MappingControlCommand::Start)? {
+        MappingControlResponse::Started { groups } => {
+            println!("mapping=running groups={groups}");
+            Ok(())
+        }
+        MappingControlResponse::AlreadyRunning { groups } => {
+            println!("mapping=already-running groups={groups}");
+            Ok(())
+        }
+        MappingControlResponse::Failed { message } => Err(message.into()),
+        other => Err(format!("unexpected tray response for start: {other:?}").into()),
+    }
+}
+
+fn stop(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> {
+    if arguments.next().is_some() {
+        usage();
+    }
+    match request_mapping_control_if_running(MappingControlCommand::Stop)? {
+        None | Some(MappingControlResponse::NotRunning) => {
+            println!("mapping=not-running");
+            Ok(())
+        }
+        Some(MappingControlResponse::Stopped) => {
+            println!("mapping=stopped");
+            Ok(())
+        }
+        Some(MappingControlResponse::Failed { message }) => Err(message.into()),
+        Some(other) => Err(format!("unexpected tray response for stop: {other:?}").into()),
     }
 }
 
@@ -645,6 +688,66 @@ fn config(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Err
         Some("reload") if arguments.next().is_none() => {
             println!("reload={}", reload_status(signal_config_reload()?));
         }
+        Some("auto-map") => match arguments.next().as_deref() {
+            None => {
+                let profiles = store.list()?;
+                println!("auto_map_on_login={}", profiles.auto_map_on_login);
+            }
+            Some(value) if arguments.next().is_none() => {
+                let enabled = match value {
+                    "on" | "true" => true,
+                    "off" | "false" => false,
+                    _ => usage(),
+                };
+                store.set_auto_map_on_login(enabled)?;
+                println!(
+                    "auto_map_on_login={enabled} reload={}",
+                    reload_status(signal_config_reload()?)
+                );
+            }
+            _ => usage(),
+        },
+        Some("set-size") => {
+            let display_id = arguments
+                .next()
+                .ok_or("config set-size requires a display id")?;
+            let inches_arg = arguments
+                .next()
+                .ok_or("config set-size requires a diagonal size in inches")?;
+            let aspect_arg = arguments.next();
+            if arguments.next().is_some() {
+                usage();
+            }
+            let diagonal_inches: f64 = inches_arg
+                .parse()
+                .map_err(|_| format!("invalid diagonal size in inches: {inches_arg}"))?;
+            let aspect_ratio = aspect_arg
+                .as_deref()
+                .map(parse_aspect_ratio_arg)
+                .transpose()?;
+            DisplayOverrideStore::default_store()?.set_display_size(
+                display_id.clone(),
+                diagonal_inches,
+                aspect_ratio,
+            )?;
+            println!(
+                "display_size={display_id} inches={diagonal_inches} reload={}",
+                reload_status(signal_config_reload()?)
+            );
+        }
+        Some("clear-size") => {
+            let display_id = arguments
+                .next()
+                .ok_or("config clear-size requires a display id")?;
+            if arguments.next().is_some() {
+                usage();
+            }
+            let removed = DisplayOverrideStore::default_store()?.clear_display_size(&display_id)?;
+            println!(
+                "cleared_size={display_id} removed={removed} reload={}",
+                reload_status(signal_config_reload()?)
+            );
+        }
         Some("set-target") => {
             let target = arguments
                 .next()
@@ -738,12 +841,30 @@ fn wait(hold: Option<Duration>) -> io::Result<()> {
     Ok(())
 }
 
+fn parse_aspect_ratio_arg(value: &str) -> Result<AspectRatio, Box<dyn Error>> {
+    let (width, height) = value
+        .split_once(':')
+        .ok_or_else(|| format!("aspect ratio must be formatted as <width>:<height>: {value}"))?;
+    let width: u32 = width
+        .parse()
+        .map_err(|_| format!("invalid aspect ratio width: {width}"))?;
+    let height: u32 = height
+        .parse()
+        .map_err(|_| format!("invalid aspect ratio height: {height}"))?;
+    if width == 0 || height == 0 {
+        return Err("aspect ratio dimensions must be positive".into());
+    }
+    Ok(AspectRatio { width, height })
+}
+
 fn usage() -> ! {
     eprintln!(
         "usage:
   sbms --version
   sbms list
   sbms gpus
+  sbms start
+  sbms stop
   sbms map [--target <monitor-device-path>] [--hold-ms <milliseconds>]
   sbms plan validate <plan.json>
   sbms plan run <plan.json> [--hold-ms <milliseconds>]
@@ -753,6 +874,9 @@ fn usage() -> ! {
   sbms config export <profile> <file.json> [--force]
   sbms config activate|delete <profile>
   sbms config reload
+  sbms config auto-map [<on|off>]
+  sbms config set-size <monitor-device-path> <diagonal-inches> [<width>:<height>]
+  sbms config clear-size <monitor-device-path>
   sbms config set-target <monitor-device-path>|clear-target|reset
   sbms shutdown
   sbms ui"

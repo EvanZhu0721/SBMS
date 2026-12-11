@@ -44,6 +44,7 @@ pub(super) fn register_lifecycle_handlers(
     sender: &ControllerSender,
     state: &HandlerState,
     error_revision: &Arc<AtomicU64>,
+    cli_waiters: &CliControlWaiters,
 ) {
     let flyout_weak = flyout.as_weak();
     flyout.on_dismiss(move || {
@@ -141,8 +142,14 @@ pub(super) fn register_lifecycle_handlers(
 
     let stop_sender = sender.clone();
     let flyout_weak = flyout.as_weak();
+    let stop_waiters = cli_waiters.clone();
     flyout.on_stop(move || {
         if let Some(ui) = flyout_weak.upgrade() {
+            if ui.get_start_refresh_pending() {
+                stop_waiters.finish_start(MappingControlResponse::Failed {
+                    message: "Mapping start was cancelled".into(),
+                });
+            }
             cancel_start_refresh(&ui);
         }
         stop_sender.stop();

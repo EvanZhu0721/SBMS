@@ -8,16 +8,22 @@ administrator terminal:
 ```powershell
 sbms list
 sbms gpus
+sbms start
+sbms stop
 sbms map --target '<monitor-device-path>'
 sbms plan validate examples\two-streams.json
 sbms plan run examples\two-streams.json
 sbms config list
 sbms config show
 sbms config import gaming .\gaming.json --activate
+sbms config auto-map on
+sbms config set-size '<monitor-device-path>' 27 16:9
 sbms shutdown
 ```
 
-`sbms list` prints the stable ID used by `--target`. Press Enter to stop a
+`sbms start` and `sbms stop` wake the registered elevated tray host in the
+background without opening the flyout, start or stop the active configuration
+profile synchronously, and restore windows and topology on stop. `sbms list` prints the stable ID used by `--target`. Press Enter to stop a
 foreground session cleanly. A mapping plan can contain up to sixteen mirror and
 stream-only groups. Up to three persistent configuration profiles can coexist;
 see [Configuration profiles](configuration.md) for import, export,

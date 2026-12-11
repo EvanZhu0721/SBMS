@@ -1374,10 +1374,16 @@ impl ConfigProfileStore {
 
 impl CrossProcessConfigGuard {
     fn acquire() -> Result<Self, ConfigError> {
-        let handle = unsafe { CreateMutexW(None, false, w!("Local\\SBMSConfigProfiles-v1")) }
-            .map_err(|error| {
-                ConfigError(format!("could not create config profiles lock: {error}"))
-            })?;
+        Self::acquire_named(w!("Local\\SBMSConfigProfiles-v1"), "config profiles")
+    }
+
+    fn acquire_display_overrides() -> Result<Self, ConfigError> {
+        Self::acquire_named(w!("Local\\SBMSDisplayOverrides-v1"), "display overrides")
+    }
+
+    fn acquire_named(name: PCWSTR, label: &str) -> Result<Self, ConfigError> {
+        let handle = unsafe { CreateMutexW(None, false, name) }
+            .map_err(|error| ConfigError(format!("could not create {label} lock: {error}")))?;
         let wait = unsafe { WaitForSingleObject(handle, INFINITE) };
         if wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED {
             return Ok(Self(handle));
@@ -1387,12 +1393,12 @@ impl CrossProcessConfigGuard {
         }
         if wait == WAIT_FAILED {
             Err(ConfigError(format!(
-                "could not acquire config profiles lock: {}",
+                "could not acquire {label} lock: {}",
                 std::io::Error::last_os_error()
             )))
         } else {
             Err(ConfigError(format!(
-                "unexpected config profiles lock wait result: {}",
+                "unexpected {label} lock wait result: {}",
                 wait.0
             )))
         }
@@ -1503,6 +1509,43 @@ impl DisplayOverrideStore {
             "display override",
             "display overrides",
         )
+    }
+
+    pub fn set_display_size(
+        &self,
+        display_id: String,
+        diagonal_inches: f64,
+        aspect_ratio: Option<AspectRatio>,
+    ) -> Result<(), ConfigError> {
+        let _guard = CrossProcessConfigGuard::acquire_display_overrides()?;
+        let outcome = self.load()?;
+        if let Some(warning) = outcome.warning {
+            return Err(ConfigError(format!(
+                "cannot update display overrides: {warning}"
+            )));
+        }
+        let mut overrides = outcome.overrides;
+        overrides.upsert(display_id, diagonal_inches, aspect_ratio)?;
+        self.save(&overrides)
+    }
+
+    pub fn clear_display_size(&self, display_id: &str) -> Result<bool, ConfigError> {
+        if display_id.trim().is_empty() {
+            return Err(ConfigError("display override id cannot be empty".into()));
+        }
+        let _guard = CrossProcessConfigGuard::acquire_display_overrides()?;
+        let outcome = self.load()?;
+        if let Some(warning) = outcome.warning {
+            return Err(ConfigError(format!(
+                "cannot update display overrides: {warning}"
+            )));
+        }
+        let mut overrides = outcome.overrides;
+        let removed = overrides.remove(display_id);
+        if removed {
+            self.save(&overrides)?;
+        }
+        Ok(removed)
     }
 }
 
