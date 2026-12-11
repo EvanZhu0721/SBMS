@@ -2,22 +2,28 @@ use std::error::Error;
 use std::ffi::OsString;
 use std::fmt::{Display, Formatter};
 use std::mem::size_of;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND, HANDLE, HWND};
 use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
+use windows::Win32::System::Registry::{
+    HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6464KEY, RegGetValueW,
+};
 use windows::Win32::System::Threading::{
-    CreateMutexW, GetCurrentProcess, OpenMutexW, OpenProcess, OpenProcessToken,
-    PROCESS_QUERY_LIMITED_INFORMATION, SYNCHRONIZATION_SYNCHRONIZE,
+    CREATE_NO_WINDOW, CreateMutexW, CreateProcessW, GetCurrentProcess, OpenMutexW, OpenProcess,
+    OpenProcessToken, PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, STARTUPINFOW,
+    SYNCHRONIZATION_SYNCHRONIZE,
 };
+use windows::Win32::UI::Shell::{SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowThreadProcessId, MB_ICONERROR, MB_OK, MessageBoxW,
+    GetWindowThreadProcessId, MB_ICONERROR, MB_OK, MessageBoxW, SW_HIDE,
 };
-use windows::core::{PCWSTR, w};
+use windows::core::{PCWSTR, PWSTR, w};
 
 use crate::control::TrayInstance;
 use crate::diagnostics::{self, Level};
@@ -25,7 +31,6 @@ use crate::win32_tray::{find_host_window, request_open};
 
 pub const REGISTERED_TASK_NAME: &str = r"\SBMS\Tray-7EB4D7A8-16A9-4B6F-82E3-31A77BC81B6A";
 const MANUAL_LAUNCH_BROKER_MUTEX: &str = r"Local\SBMS-Manual-Launch-Broker-7EB4D7A8";
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const START_TIMEOUT: Duration = Duration::from_secs(10);
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
@@ -108,7 +113,10 @@ pub fn route_tray(open_requested: bool) -> Result<LaunchDisposition, LaunchError
     );
     let _guard = acquire_manual_launch_guard()?;
     start_registered_task()?;
+    wait_for_host(open_requested)
+}
 
+fn wait_for_host(open_requested: bool) -> Result<LaunchDisposition, LaunchError> {
     let deadline = Instant::now() + START_TIMEOUT;
     loop {
         if let Some(hwnd) = find_host_window() {
@@ -138,53 +146,93 @@ pub fn ensure_background_tray() -> Result<(), LaunchError> {
         "starting the elevated background tray host for CLI control",
     );
     let _guard = acquire_manual_launch_guard()?;
-    if let Err(task_error) = start_registered_task()
-        && !(current_process_is_elevated()? && spawn_sibling_background_tray()?)
-    {
-        return Err(task_error);
-    }
-
-    let deadline = Instant::now() + START_TIMEOUT;
-    loop {
-        if let Some(hwnd) = find_host_window() {
-            route_to_existing(hwnd, false)?;
-            return Ok(());
+    let cli = std::env::current_exe()
+        .map_err(|error| LaunchError(format!("Could not locate the SBMS executable: {error}")))?;
+    let tray = cli.with_file_name("sbms-tray.exe");
+    if !tray.is_file() {
+        start_registered_task()?;
+    } else {
+        let elevated = current_process_is_elevated()?;
+        if elevated || !is_installed_tray(&tray) || start_registered_task().is_err() {
+            spawn_sibling_background_tray(&tray, elevated)?;
         }
-        if Instant::now() >= deadline {
-            return Err(LaunchError(
-                "The elevated SBMS tray did not become ready. Repair or reinstall SBMS, then try again."
-                    .into(),
-            ));
-        }
-        thread::sleep(POLL_INTERVAL);
     }
+    wait_for_host(false).map(|_| ())
 }
 
-fn spawn_sibling_background_tray() -> Result<bool, LaunchError> {
-    let Ok(current) = std::env::current_exe() else {
-        return Ok(false);
+fn is_installed_tray(tray: &Path) -> bool {
+    // The installer registers its --background task for the tray under InstallLocation.
+    let mut path = vec![0u16; 32_768];
+    let mut bytes = (path.len() * size_of::<u16>()) as u32;
+    let key = w!(
+        "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{7EB4D7A8-16A9-4B6F-82E3-31A77BC81B6A}_is1"
+    );
+    let result = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            key,
+            w!("InstallLocation"),
+            RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY,
+            None,
+            Some(path.as_mut_ptr().cast()),
+            Some(&mut bytes),
+        )
     };
-    let Some(parent) = current.parent() else {
-        return Ok(false);
-    };
-    let tray = parent.join("sbms-tray.exe");
-    if !tray.is_file() {
-        return Ok(false);
+    if result.is_err() || bytes <= 2 {
+        return false;
     }
-    Command::new(&tray)
-        .arg("--background")
-        .creation_flags(CREATE_NO_WINDOW)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map(|_| true)
-        .map_err(|error| {
-            LaunchError(format!(
-                "Could not start sibling SBMS tray at {}: {error}",
-                tray.display()
-            ))
-        })
+    let directory = OsString::from_wide(&path[..bytes as usize / 2 - 1]);
+    let installed = Path::new(&directory).join("sbms-tray.exe");
+    matches!((installed.canonicalize(), tray.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
+fn spawn_sibling_background_tray(tray: &Path, elevated: bool) -> Result<(), LaunchError> {
+    let path: Vec<u16> = tray.as_os_str().encode_wide().chain(Some(0)).collect();
+    let executable = PCWSTR(path.as_ptr());
+    let result = if elevated {
+        // A long-lived tray must not keep inheritable CLI output pipes open.
+        let mut command = wide("sbms-tray.exe --background");
+        let startup = STARTUPINFOW {
+            cb: size_of::<STARTUPINFOW>() as u32,
+            ..Default::default()
+        };
+        let mut process = PROCESS_INFORMATION::default();
+        unsafe {
+            CreateProcessW(
+                executable,
+                Some(PWSTR(command.as_mut_ptr())),
+                None,
+                None,
+                false,
+                CREATE_NO_WINDOW,
+                None,
+                PCWSTR::null(),
+                &startup,
+                &mut process,
+            )
+            .map(|()| {
+                let _ = CloseHandle(process.hThread);
+                let _ = CloseHandle(process.hProcess);
+            })
+        }
+    } else {
+        let mut execute = SHELLEXECUTEINFOW {
+            cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_NOASYNC,
+            lpVerb: w!("runas"),
+            lpFile: executable,
+            lpParameters: w!("--background"),
+            nShow: SW_HIDE.0,
+            ..Default::default()
+        };
+        unsafe { ShellExecuteExW(&mut execute) }
+    };
+    result.map_err(|error| {
+        LaunchError(format!(
+            "Could not start SBMS tray at {}: {error}",
+            tray.display()
+        ))
+    })
 }
 
 pub fn tray_open_requested(
@@ -297,7 +345,7 @@ fn start_registered_task() -> Result<(), LaunchError> {
         .join("schtasks.exe");
     let status = Command::new(&executable)
         .args(["/Run", "/TN", REGISTERED_TASK_NAME])
-        .creation_flags(CREATE_NO_WINDOW)
+        .creation_flags(CREATE_NO_WINDOW.0)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

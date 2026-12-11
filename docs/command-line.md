@@ -21,9 +21,11 @@ sbms config set-size '<monitor-device-path>' 27 16:9
 sbms shutdown
 ```
 
-`sbms start` and `sbms stop` wake the registered elevated tray host in the
-background without opening the flyout, start or stop the active configuration
-profile synchronously, and restore windows and topology on stop. `sbms list` prints the stable ID used by `--target`. Press Enter to stop a
+`sbms start` starts the active profile through the background tray. When
+running a separate build, keep `sbms.exe` and `sbms-tray.exe` together.
+`sbms stop` waits for window and display restoration and reports
+`mapping=not-running` when idle. `sbms list` prints the stable ID used by
+`--target`. Press Enter to stop a
 foreground session cleanly. A mapping plan can contain up to sixteen mirror and
 stream-only groups. Up to three persistent configuration profiles can coexist;
 see [Configuration profiles](configuration.md) for import, export,
