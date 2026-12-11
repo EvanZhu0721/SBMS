@@ -26,7 +26,7 @@
 
 安装就绪后, 运行 `sbms.exe list`, `sbms.exe gpus`, 并用 PowerShell 查询 `WmiMonitorBasicDisplayParams` 读取各物理屏的 EDID 物理尺寸; 结合桌面照片判断屏幕的对应关系, 横竖方向, 并询问是否有平板或副机需要走 Sunshine 串流. 把你拟定的映射方案 (选哪块高像素密度屏作为参照屏 `reference`, 映射哪些目标屏) 发给我做一次简短确认: 向我汇报时直接用常见的取整尺寸说法 (如 14 寸, 24 寸, 27 寸), 不用纠结 EDID 误差, 只有在 EDID 缺失或尺寸明显错误时才让我补充真实尺寸; 同时向我核实是否需要开启开机自动映射, 等我回复确认后再继续写入配置.
 
-收到确认后, 查阅仓库里的 `docs/configuration.md`, `docs/geometry.md` 和 `docs/command-line.zh-CN.md` 了解当前 `AppConfig` 的 JSON 格式 (若某块屏 EDID 严重失真被我手动纠正, 用 `sbms.exe config set-size "<id>" <英寸> [<宽>:<高>]` 写入尺寸覆盖). 把生成的独立 JSON 写入 `$env:TEMP\sbms-profile.json`, 通过 `sbms.exe config import default "$env:TEMP\sbms-profile.json" --replace --activate` 校验并激活, 按我的选择执行 `sbms.exe config auto-map on` 或 `off`, 再用 `sbms.exe config show default` 核对无误.
+收到确认后, 查阅仓库里的 `docs/configuration.md`, `docs/geometry.md` 和 `docs/command-line.zh-CN.md` 了解当前 `AppConfig` 的 JSON 格式 (若某块屏 EDID 严重失真被我手动纠正, 用 `sbms.exe config set-size "<id>" <英寸> [<宽>:<高>]` 写入尺寸覆盖). 先用 `sbms.exe config list` 和 `sbms.exe config show` 查看已有档案及当前配置. 把生成的独立 JSON 写入 `$env:TEMP\sbms-profile.json`, 用未占用的档案名执行 `sbms.exe config import <档案名> "$env:TEMP\sbms-profile.json" --activate`. 如果档案已满或需要替换已有档案, 先让我指定要覆盖的档案, 再对该档案加 `--replace`. 按我的选择执行 `sbms.exe config auto-map on` 或 `off`, 再用 `sbms.exe config show` 核对当前配置.
 
 配置写好后, 提醒我启动映射会有短暂闪屏, 在我确认当前空闲后直接执行 `sbms.exe start` 在后台无弹窗启动映射; 等 `sbms.exe list` 出现 `virtual` 屏幕后, 按照片里的物理相对位置自动调整 Windows 显示器排列坐标, 并将被镜像的原物理目标屏停靠在对角顶点外侧以免鼠标误滑入.
 ```
