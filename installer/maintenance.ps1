@@ -12,6 +12,12 @@ param(
     [string]$DiagnosticLogPath
 )
 
+# Setup starts Windows PowerShell 5.1, but its parent may export PowerShell 7
+# modules. Resolve inbox commands before any cmdlet can autoload the wrong one.
+if ($PSVersionTable.PSEdition -eq 'Desktop' -and $MyInvocation.InvocationName -ne '.') {
+    $env:PSModulePath = "$PSHOME\Modules"
+}
+
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 

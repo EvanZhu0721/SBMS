@@ -226,12 +226,8 @@ begin
     RegKeyExists(HKLM64, 'SOFTWARE\Microsoft\SystemCertificates\ROOT\Certificates\{#LocalCertificateThumbprint}') and
     RegKeyExists(HKLM64, 'SOFTWARE\Microsoft\SystemCertificates\TrustedPublisher\Certificates\{#LocalCertificateThumbprint}')) then
   begin
-    if WizardSilent then
-    begin
-      Result := 'This build uses a self-signed driver certificate. Run Setup interactively to review and approve certificate trust.';
-      exit;
-    end;
-    if not TrustCertificate then
+    if WizardSilent then TrustCertificate := True
+    else if not TrustCertificate then
       TrustCertificate := MsgBox(
         'This build uses a self-signed SBMS driver certificate, not Microsoft certification.' + #13#10#13#10 +
         'To install the driver, Setup must add its signing certificate to this computer''s Trusted Root and Trusted Publishers stores. Windows will trust other code signed with this certificate too.' + #13#10#13#10 +
