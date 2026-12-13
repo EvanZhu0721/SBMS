@@ -35,10 +35,10 @@ fn query_header(display: &Display) -> Header {
 
 impl Query {
     fn read(display: &Display) -> Result<Self, String> {
-        Self::query(query_header(display)).map_err(|e| format!("{}: {e}", display.id))
+        Self::read_source(query_header(display)).map_err(|e| format!("{}: {e}", display.id))
     }
 
-    fn query(header: Header) -> Result<Self, String> {
+    fn read_source(header: Header) -> Result<Self, String> {
         let mut q = Self {
             header,
             ..Default::default()
@@ -160,7 +160,7 @@ pub(super) fn run(arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn
                 if status != 0 {
                     return Err(format!("Windows error {status}"));
                 }
-                Ok(Query::query(source)?.percent())
+                Ok(Query::read_source(source)?.percent())
             })?;
             println!("displays={}\tpercent={percent}", displays.len());
         }
