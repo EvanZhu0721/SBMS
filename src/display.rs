@@ -49,6 +49,8 @@ pub struct Display {
     pub id: String,
     /// Current-session GPU owner of a directly connected CCD target.
     pub target_adapter_luid: Option<LUID>,
+    /// Session-local CCD source for per-desktop settings, including virtual outputs.
+    pub source: (LUID, u32),
     pub connector_index: u32,
     pub sunshine_id: Option<String>,
     pub name: String,
@@ -841,6 +843,7 @@ fn read_active_displays(include_identity: bool) -> Result<Vec<Display>, DisplayE
                 } else {
                     id
                 },
+                source: (path.sourceInfo.adapterId, path.sourceInfo.id),
                 target_adapter_luid: (!matches!(
                     path.targetInfo.outputTechnology,
                     DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INDIRECT_VIRTUAL
@@ -1381,6 +1384,7 @@ mod tests {
     fn display(id: &str, device_name: &str, virtual_display: bool) -> Display {
         Display {
             id: id.into(),
+            source: Default::default(),
             target_adapter_luid: Default::default(),
             connector_index: 0,
             sunshine_id: None,

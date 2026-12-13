@@ -21,6 +21,22 @@ sbms config set-size '<monitor-device-path>' 27 16:9
 sbms shutdown
 ```
 
+### Windows desktop scaling
+
+`sbms scale list` returns all active displays as JSON. Each entry contains the current scale in `percent` and the available percentages in `supported`, or an `error` if the query failed.
+
+```powershell
+sbms scale list
+# Set all active displays to 200%
+sbms scale set 200
+```
+
+`set` includes the primary display, virtual displays, and mirrored physical targets. Pass a percentage without the percent sign. If any display cannot be queried or does not support that percentage, nothing changes. If a write or verification fails, SBMS attempts to restore the original settings and reports any display whose restoration it cannot verify.
+
+Changes apply immediately and persist after mapping stops. This command uses undocumented Windows display configuration interfaces. Use Windows Display Settings for unrecognized custom scaling.
+
+### Mapping and configuration
+
 `sbms start` starts the active profile through the background tray. When
 running a separate build, keep `sbms.exe` and `sbms-tray.exe` together.
 `sbms stop` waits for window and display restoration and reports

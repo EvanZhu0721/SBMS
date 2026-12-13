@@ -1,3 +1,5 @@
+mod scale;
+
 use std::error::Error;
 use std::fmt::{Display, Formatter};
 use std::fs;
@@ -70,6 +72,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     match arguments.next().as_deref() {
         Some("--version") => version(arguments),
         Some("list") => list(arguments),
+        Some("scale") => scale::run(arguments),
         Some("gpus") if arguments.next().is_none() => {
             sbms::capture_routing::initialize_from_env()?;
             let adapters = sbms::gpu_adapter::enumerate()?;
@@ -862,6 +865,8 @@ fn usage() -> ! {
         "usage:
   sbms --version
   sbms list
+  sbms scale list
+  sbms scale set <percent>
   sbms gpus
   sbms start
   sbms stop
