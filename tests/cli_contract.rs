@@ -59,6 +59,8 @@ fn usage() -> &'static str {
     "usage:
   sbms --version
   sbms list
+  sbms scale list
+  sbms scale set <percent>
   sbms gpus
   sbms start
   sbms stop
