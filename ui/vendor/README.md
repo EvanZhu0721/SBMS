@@ -1,6 +1,6 @@
 # SBMS Material widgets
 
-Source: [Slint 1.17.1 widgets](https://github.com/slint-ui/slint/tree/v1.17.1/internal/compiler/widgets), from the `i-slint-compiler` 1.17.1 crate. The subset is used under **GPL-3.0-only**, one of the upstream licensing alternatives. Original copyright and SPDX notices are retained. The license text is in [LICENSE](../../LICENSE).
+Source: [Slint 1.17.1 widgets](https://github.com/slint-ui/slint/tree/v1.17.1/internal/compiler/widgets), from the `i-slint-compiler` 1.17.1 crate. SBMS distributes this subset as part of its desktop application under the [Slint Royalty-free License 2.0](../../LICENSES/Slint-Royalty-free-2.0.md). Original copyright and SPDX notices are retained.
 
 SBMS fixes the Material palette instead of recoloring controls from the Windows accent color. Light/dark selection still follows the platform. `styling.slint` makes `accentify` return the upstream default color and reads the built-in color-scheme selector; the dark fallback uses that selector too.
 

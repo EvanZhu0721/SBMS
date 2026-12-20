@@ -58,7 +58,8 @@ Source: "..\target\driver\SBMS.cer"; DestDir: "{app}\driver"; Flags: ignoreversi
 #endif
 Source: "manage-sunshine-instance.ps1"; DestDir: "{app}\installer"; Flags: ignoreversion
 Source: "..\NOTICE.md"; DestDir: "{app}\licenses"; Flags: ignoreversion
-Source: "..\LICENSE"; DestDir: "{app}\licenses"; DestName: "GPL-3.0.txt"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}\licenses"; DestName: "MITNC-1.0.txt"; Flags: ignoreversion
+Source: "..\LICENSES\Slint-Royalty-free-2.0.md"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\LICENSES\MS-PL.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\LICENSES\Apache-2.0.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\LICENSES\MinHook.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion

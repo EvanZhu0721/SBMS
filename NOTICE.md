@@ -1,5 +1,15 @@
 # SBMS notices
 
+[![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/v1.17.1/logo/MadeWithSlint-logo-whitebg.png)](https://slint.dev/)
+
+Copyright (c) 2026 EvanZhu0721 and SBMS contributors.
+
+The Rust host and other original SBMS files are distributed under the
+MIT + NO CLAUDE License (MITNC-1.0). See the repository's LICENSE file
+or licenses/MITNC-1.0.txt in the installed application.
+Copies previously released under GPL-3.0-only retain that license.
+Third-party components retain their own terms as described below.
+
 SBMS means "SBMS bridges multiple screens".
 
 `driver/Driver.cpp` is a substantially reduced derivative of Microsoft's
@@ -9,14 +19,6 @@ https://github.com/microsoft/Windows-driver-samples/tree/main/video/IndirectDisp
 
 That derived driver source remains subject to the Microsoft Public License.
 The complete license is included at `LICENSES/MS-PL.txt`.
-
-The Rust host and other original SBMS files are licensed under the GNU General
-Public License, version 3 only (GPL-3.0-only).
-Copyright (C) 2026 EvanZhu0721.
-The complete license is included in the repository root `LICENSE` file and is
-installed as `licenses/GPL-3.0.txt`.
-Third-party components remain subject to their respective licenses;
-`driver/Driver.cpp` retains the Microsoft Public License described above.
 
 The Material icon paths in `ui/controls.slint` and `ui/pages/main.slint` are adapted from
 Google Material Design Icons for use in Slint:
@@ -40,10 +42,12 @@ The Material widget subset in `ui/vendor` is adapted from Slint 1.17.1:
 
 https://github.com/slint-ui/slint/tree/v1.17.1/internal/compiler/widgets
 
-Copyright © SixtyFPS GmbH <info@slint.dev>. SBMS uses these files under the
-GPL-3.0-only alternative offered by their upstream SPDX license notices.
-The complete license is included in the repository root `LICENSE` file.
-`ui/vendor/README.md` documents the fixed-palette changes and retained files.
+Copyright © SixtyFPS GmbH <info@slint.dev>. SBMS uses Slint and these
+widgets under the Slint Royalty-free Desktop, Mobile, and Web Applications
+License 2.0. See LICENSES/Slint-Royalty-free-2.0.md in the repository or
+licenses/Slint-Royalty-free-2.0.md in the installed application.
+The original notices and upstream licensing alternatives remain in the files.
+Redistributors must comply with Slint's attribution requirements.
 
 The native output routing compatibility layer uses the minhook Rust wrapper
 and MinHook, including its HDE disassembler. Their MIT and BSD-style notices
