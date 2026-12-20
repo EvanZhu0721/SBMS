@@ -125,7 +125,7 @@ if ($signedBuild) {
     $driverSignature = Get-AuthenticodeSignature -LiteralPath (Join-Path $driver 'SBMSIndirectDisplay.cat')
     $signer = $driverSignature.SignerCertificate
     if ($signer.Subject -eq $signer.Issuer) {
-        # Ship only the public certificate; Setup requires explicit trust consent.
+        # Ship only the public certificate for driver trust.
         [IO.File]::WriteAllBytes(
             (Join-Path $driver 'SBMS.cer'),
             $signer.Export([Security.Cryptography.X509Certificates.X509ContentType]::Cert))

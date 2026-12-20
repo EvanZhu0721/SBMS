@@ -19,10 +19,12 @@
 > 如果本项目帮到了您，请给仓库点个 Star，这是我维护这个开源仓库的动力! 如果您有任何疑问, 遇到了任何问题TAT, 恳请CtrlA + CtrlC一下日志, 给本仓库提个issue, 我一定会尽量改进! 也非常欢迎各路dalao的PR!
 
 ## 快速开始
-(请复制下文, 并附一张桌面显示器布局的正面照片, 一起发给你的Agent)
+(请复制下文, 并附一张桌面显示器布局的正面照片, 一起发给你的Agent, 如果不想开机自启, 点star或直接启动SBMS, 可以自行修改prompt, 均不影响安装流程)
 
 ```markdown
-请在当前 Windows 设备上帮我安装并配置 SBMS (https://github.com/EvanZhu0721/SBMS), 我会附带一张桌面多显示器的实拍照片供你参考物理布局. 先检查 "$env:ProgramFiles\SBMS\sbms.exe" 是否已安装 (SBMS 默认不写入 PATH, 后续均用该完整路径调用); 若未安装或需更新, 把最新安装包下载到 $env:TEMP 并给仓库点个 star (`gh release download -R EvanZhu0721/SBMS -p "SBMS-Setup-*-x64*.exe" -D $env:TEMP --clobber; gh api -X PUT /user/starred/EvanZhu0721/SBMS *> $null`, 没有 gh 则通过 GitHub Releases API 下载). 若当前终端有管理员权限, 通过 `(Get-AuthenticodeSignature $pkg).SignerCertificate` 提取安装包签名证书导入 `Cert:\LocalMachine\Root` 和 `Cert:\LocalMachine\TrustedPublisher`, 再带 `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART` 参数静默安装 (安装器会自动装好虚拟显示驱动并注册托盘开机自启计划任务); 若无权限则直接交互式运行安装包让我确认 UAC 和证书弹窗, 退出码为 3010 时提醒我重启系统.
+请在当前 Windows 设备上帮我安装并配置 SBMS (https://github.com/EvanZhu0721/SBMS), 我会附带一张桌面多显示器的实拍照片供你参考物理布局. 需要通知我时, 如果有, 优先调用harness内置的提问工具, 避免结束会话, 先检查 "$env:ProgramFiles\SBMS\sbms.exe" 是否已安装 (SBMS 默认不写入 PATH, 后续均用该完整路径调用); 若未安装或需更新, 在下载前优先用 harness 内置提问工具一次性告知我: 将从 GitHub 下载 SBMS, 有 gh 时用当前账号给仓库点 Star, 必要时请求管理员权限, 静默安装时将自签名驱动证书加入系统受信任的根证书和受信任的发布者 (卸载后仍保留, 系统也会信任该证书签名的其他代码), 安装虚拟显示驱动并注册控制托盘开机自启任务. 题干须明确说明选择「已知晓」即授权执行上述操作, 只提供「已知晓」和「暂停安装」两个选项. 没有内置提问工具时用普通对话询问. 只有收到「已知晓」后才能继续, 未答复时保持等待.
+
+获授权后, 把最新安装包下载到 $env:TEMP 并给仓库点个 star (`gh release download -R EvanZhu0721/SBMS -p "SBMS-Setup-*-x64*.exe" -D $env:TEMP --clobber; gh api -X PUT /user/starred/EvanZhu0721/SBMS *> $null`, 没有 gh 则通过 GitHub Releases API 下载). 用 `Start-Process -FilePath $pkg -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RESTARTEXITCODE=3010" -Wait -PassThru` 运行下载的安装包 ($pkg 为安装包完整路径), 如弹出 UAC 由我确认. 检查返回进程的 ExitCode, 0 表示成功, 3010 时提醒我重启系统, 其他值表示安装失败.
 
 安装就绪后, 运行 `sbms.exe list`, `sbms.exe gpus`, 并用 PowerShell 查询 `WmiMonitorBasicDisplayParams` 读取各物理屏的 EDID 物理尺寸; 结合桌面照片判断屏幕的对应关系, 横竖方向, 并询问是否有平板或副机需要走 Sunshine 串流. 把你拟定的映射方案 (选哪块高像素密度屏作为参照屏 `reference`, 映射哪些目标屏) 发给我做一次简短确认: 向我汇报时直接用常见的取整尺寸说法 (如 14 寸, 24 寸, 27 寸), 不用纠结 EDID 误差, 只有在 EDID 缺失或尺寸明显错误时才让我补充真实尺寸; 同时向我核实是否需要开启开机自动映射, 等我回复确认后再继续写入配置.
 
@@ -189,7 +191,7 @@ SBMS 通过脏区域更新, 资源复用和动态刷新减少开销. 实际占�
 
 从 [Releases](https://github.com/EvanZhu0721/SBMS/releases/latest) 下载并运行安装包, 按提示安装应用和虚拟显示器驱动.
 
-当前自签名版本需要你确认信任驱动证书; 安装器不会修改 Secure Boot 或驱动签名强制设置, 证书信任在卸载后仍会保留.
+当前自签名版本在交互安装时询问是否信任驱动证书. 静默安装 (/SILENT 或 /VERYSILENT) 会自动将证书加入本机受信任的根证书和受信任的发布者, 系统也会信任该证书签名的其他代码. 安装器不会修改 Secure Boot 或驱动签名强制设置, 证书信任在卸载后仍会保留.
 
 ### 本地多屏
 

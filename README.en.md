@@ -152,7 +152,7 @@ The quality filter adds processing passes and intermediate textures, so legacy m
 
 Supports Windows 10 version 2004 or later and Windows 11. Use the x64 installer from [Releases](https://github.com/EvanZhu0721/SBMS/releases/latest) and follow its prompts to install the application and virtual display driver.
 
-The current self-signed build requires approval to trust the driver certificate. Setup does not change Secure Boot or driver-signature enforcement settings. Certificate trust remains after uninstall.
+Interactive setup asks before trusting the self-signed driver certificate. Silent setup (/SILENT or /VERYSILENT) automatically adds it to the machine’s Trusted Root and Trusted Publishers stores. Windows will also trust other code signed with this certificate. Setup does not change Secure Boot or driver-signature enforcement settings. Certificate trust remains after uninstall.
 
 ### Local displays
 

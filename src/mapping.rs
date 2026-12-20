@@ -1996,6 +1996,7 @@ mod tests {
     fn virtual_source(connector_index: u32) -> Display {
         Display {
             id: format!("virtual-{connector_index}"),
+            source: Default::default(),
             target_adapter_luid: Default::default(),
             connector_index,
             sunshine_id: Some(format!("sunshine-{connector_index}")),
@@ -2098,6 +2099,7 @@ mod tests {
         };
         let source = Display {
             id: "virtual".into(),
+            source: Default::default(),
             target_adapter_luid: Default::default(),
             connector_index: 1,
             sunshine_id: None,
